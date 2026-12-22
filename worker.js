@@ -1,13 +1,19 @@
-import { MAX_TOKENS, PROMPTS } from './shared/prompts.js'
-import { IMAGE_LIMIT, parsePersonas } from './shared/personas.js'
+import { INTERVIEW_MAX_TOKENS, INTERVIEW_PROMPT, MAX_TOKENS, PROMPTS } from './shared/prompts.js'
+import { IMAGE_LIMIT, parsePersonas, validatePersona } from './shared/personas.js'
+import { validateInterview } from './shared/interview.js'
+import { createItemScanner, isEventStream, readEvents, sseEvent } from './shared/sse.js'
 import { responseSchema } from './shared/schema.js'
 
 const MAX_BODY = 6 * 1024 * 1024
+const MAX_INTERVIEW_BODY = 64 * 1024
 const productionOrigin = 'https://arshamchabok.github.io'
 
 // Sonnet 5 is the current generation of the tier this app already used: same
 // class of output, lower per-token price than sonnet-4-5.
 const MODEL = 'claude-sonnet-5'
+// A few sentences in character is well within the smallest current model, at a
+// twentieth of the price per token.
+const INTERVIEW_MODEL = 'claude-haiku-5-5'
 
 // Cost controls, in the order they matter here:
 // - thinking off: this is structured writing, not reasoning, and thinking
@@ -28,9 +34,10 @@ const TUNING = {
 // The browser gives up at 90 seconds; both attempts share this deadline.
 const UPSTREAM_TIMEOUT = 80000
 const RETRY_AFTER = 60
+const HEARTBEAT = 1000
 
-async function readBody(request) {
-  if (Number(request.headers.get('Content-Length')) > MAX_BODY) throw new RangeError()
+async function readBody(request, limit = MAX_BODY) {
+  if (Number(request.headers.get('Content-Length')) > limit) throw new RangeError()
   const reader = request.body?.getReader()
   if (!reader) throw new Error()
   const chunks = []
@@ -39,7 +46,7 @@ async function readBody(request) {
     const { done, value } = await reader.read()
     if (done) break
     size += value.byteLength
-    if (size > MAX_BODY) { await reader.cancel(); throw new RangeError() }
+    if (size > limit) { await reader.cancel(); throw new RangeError() }
     chunks.push(value)
   }
   const bytes = new Uint8Array(size)
@@ -79,6 +86,18 @@ export function validateRequest(body) {
   return { kind, hasImage, payload }
 }
 
+export function interviewPayload(body) {
+  const { persona, description, history, question } = validateInterview(body)
+  return {
+    model: INTERVIEW_MODEL,
+    max_tokens: INTERVIEW_MAX_TOKENS,
+    thinking: { type: 'disabled' },
+    output_config: { effort: 'low' },
+    system: [{ type: 'text', text: INTERVIEW_PROMPT }],
+    messages: [{ role: 'user', content: JSON.stringify({ persona, description, history, question }) }],
+  }
+}
+
 // Which optional field a 400 is about, if any. Anthropic gives every rejected
 // request the same error type, so the message is the only thing to go on. An
 // unrecognised message means no retry: resending a bad image, or a request from
@@ -104,8 +123,8 @@ async function readError(response) {
 // The tuning fields are optional by design: if the account or model rejects
 // one, the generation still completes without it. There is at most one retry,
 // and only after a 400, which is refused before any tokens are written.
-async function callAnthropic(payload, key) {
-  const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT)
+async function callAnthropic(payload, key, cancelled) {
+  const signal = AbortSignal.any([AbortSignal.timeout(UPSTREAM_TIMEOUT), cancelled])
   const send = body => fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     signal,
@@ -127,6 +146,83 @@ function retryAfter(response) {
   return String(seconds > 0 ? Math.min(seconds, 600) : RETRY_AFTER)
 }
 
+// Reads Anthropic's events, hands text to `onText`, and returns the stop reason.
+async function readText(body, onText, onPing) {
+  let stopReason = null
+  for await (const { data } of readEvents(body)) {
+    if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta') onText(data.delta.text)
+    else if (data.type === 'message_delta') stopReason = data.delta?.stop_reason ?? stopReason
+    else if (data.type === 'ping') onPing()
+    else if (data.type === 'error') throw Object.assign(new Error(), { status: data.error?.type === 'overloaded_error' ? 503 : 502 })
+    else if (data.type === 'message_stop') return stopReason
+  }
+  throw new Error('Stream ended early.')
+}
+
+const REFUSED = () => Object.assign(new Error(), { status: 422 })
+
+async function streamPersonas(body, kind, send, ping) {
+  const scan = createItemScanner()
+  let count = 0
+  let quietSince = Date.now()
+  const stopReason = await readText(body, text => {
+    // A departed visitor is only noticed when something is written to them, and
+    // a profile takes seconds to finish. Without this the rest is paid for.
+    if (Date.now() - quietSince >= HEARTBEAT) { ping(); quietSince = Date.now() }
+    for (const item of scan(text)) {
+      // Throwing on the first bad profile stops paying for the ones after it.
+      if (count < 3) send('persona', { index: count, persona: validatePersona(item, kind) })
+      count++
+    }
+  }, ping)
+  if (stopReason === 'refusal') throw REFUSED()
+  if (count < 3) throw new Error('Incomplete profiles.')
+}
+
+async function streamAnswer(body, send, ping) {
+  let answered = false
+  const stopReason = await readText(body, text => {
+    if (!text) return
+    answered = true
+    send('text', { text })
+  }, ping)
+  if (stopReason === 'refusal') throw REFUSED()
+  if (!answered) throw new Error('Empty answer.')
+  // The cap is a cost limit, not an error: what was said still stands.
+  if (stopReason === 'max_tokens') send('text', { text: '…' })
+}
+
+const FAILURES = {
+  422: 'The AI declined this request.',
+  503: 'Generation is temporarily unavailable.',
+  504: 'Generation took too long. Please try again.',
+}
+
+// Runs `produce` against an open response. Once streaming has begun the HTTP
+// status is spent, so every failure becomes one final error event.
+function eventStream(produce, cancel, headers) {
+  const encoder = new TextEncoder()
+  let open = true
+  return new Response(new ReadableStream({
+    async start(controller) {
+      const write = text => { if (open) controller.enqueue(encoder.encode(text)) }
+      const send = (event, data) => write(sseEvent(event, data))
+      const ping = () => write(': ping\n\n')
+      try {
+        ping()
+        await produce(send, ping)
+        send('done')
+      } catch (error) {
+        const status = error.status ?? (error.name === 'TimeoutError' ? 504 : 502)
+        send('error', { status, message: FAILURES[status] ?? 'Generation could not finish. Please try again.' })
+        cancel()
+      }
+      if (open) { open = false; controller.close() }
+    },
+    cancel() { open = false; cancel() },
+  }), { headers: { ...headers, 'Content-Type': 'text/event-stream' } })
+}
+
 export default {
   async fetch(request, env) {
     const origin = request.headers.get('Origin') || ''
@@ -137,32 +233,53 @@ export default {
       ...(allowed.has(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Expose-Headers': 'Retry-After' } : {}),
     }
     const json = (status, message, extra = {}) => new Response(JSON.stringify({ error: { message } }), { status, headers: { ...headers, ...extra } })
-    if (new URL(request.url).pathname !== '/') return json(404, 'Not found.')
+    const path = new URL(request.url).pathname
+    if (!['/', '/interview'].includes(path)) return json(404, 'Not found.')
     if (!allowed.has(origin)) return json(403, 'Origin not allowed.')
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' } })
     if (request.method !== 'POST') return json(405, 'Method not allowed.', { Allow: 'POST, OPTIONS' })
     if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return json(415, 'Use application/json.')
+    const interview = path === '/interview'
+    const streaming = (request.headers.get('Accept') || '').split(',').some(isEventStream)
+    if (interview && !streaming) return json(406, 'Request text/event-stream.')
     // CORS is not authentication; require abuse controls as well.
-    if (!env.ANTHROPIC_API_KEY || !env.PER_IP_LIMITER || !env.GLOBAL_LIMITER) return json(503, 'Generation is temporarily unavailable.')
+    const perIp = interview ? env.INTERVIEW_IP_LIMITER : env.PER_IP_LIMITER
+    const overall = interview ? env.INTERVIEW_GLOBAL_LIMITER : env.GLOBAL_LIMITER
+    if (!env.ANTHROPIC_API_KEY || !perIp || !overall) return json(503, 'Generation is temporarily unavailable.')
     try {
       const ip = request.headers.get('CF-Connecting-IP')
       if (!ip) return json(403, 'Request could not be verified.')
-      const client = await env.PER_IP_LIMITER.limit({ key: ip })
+      const client = await perIp.limit({ key: ip })
       if (!client.success) return json(429, 'Please wait before trying again.', { 'Retry-After': String(RETRY_AFTER) })
-      const global = await env.GLOBAL_LIMITER.limit({ key: 'generation' })
+      const global = await overall.limit({ key: interview ? 'interview' : 'generation' })
       if (!global.success) return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': String(RETRY_AFTER) })
     } catch { return json(503, 'Generation is temporarily unavailable.') }
     let validated
-    try { validated = validateRequest(await readBody(request)) }
-    catch (error) { return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.') }
     try {
-      const { response, error } = await callAnthropic(validated.payload, env.ANTHROPIC_API_KEY)
+      validated = interview
+        ? { payload: interviewPayload(await readBody(request, MAX_INTERVIEW_BODY)) }
+        : validateRequest(await readBody(request))
+      if (streaming) validated.payload.stream = true
+    }
+    catch (error) { return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.') }
+    // Fires when the visitor leaves, so an answer nobody will read stops being written.
+    const abandoned = new AbortController()
+    const abandon = () => abandoned.abort()
+    if (request.signal?.aborted) abandon()
+    request.signal?.addEventListener('abort', abandon, { once: true })
+    try {
+      const { response, error } = await callAnthropic(validated.payload, env.ANTHROPIC_API_KEY, abandoned.signal)
       if (!response.ok) {
         // A spent monthly budget also arrives as a 429, but waiting will not clear it.
         if (response.status === 429 && error.details?.error_code !== 'enforced_spend_limit_reached') return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': retryAfter(response) })
         // Only an unusable image is the visitor's to fix.
         if (response.status === 400 && validated.hasImage && /image/i.test(String(error.message ?? ''))) return json(400, 'This image could not be read.')
         return json([429, 503, 529].includes(response.status) ? 503 : 502, 'Generation is temporarily unavailable.')
+      }
+      if (streaming) {
+        return eventStream((send, ping) => interview
+          ? streamAnswer(response.body, send, ping)
+          : streamPersonas(response.body, validated.kind, send, ping), abandon, headers)
       }
       const data = await response.json()
       if (data?.stop_reason === 'refusal') return json(422, 'The AI declined to write profiles for this description.')

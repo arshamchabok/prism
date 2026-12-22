@@ -1,7 +1,7 @@
 import { PROFILE_FIELDS, profileSections } from '../data/profileFields.js'
 import { profileToMarkdown } from '../utils/profileText.js'
-import { getInitials } from '../utils/helpers.js'
 import CopyButton from './CopyButton.jsx'
+import Sigil from './Sigil.jsx'
 
 function SectionBody({ type, value }) {
   if (type === 'tags') return <ul className="tag-list">{value.map((item, i) => <li key={i} className="tag">{item}</li>)}</ul>
@@ -16,14 +16,14 @@ function SectionBody({ type, value }) {
 }
 
 /** Every tool's card. `tones` maps a badge value to one of the badge colours. */
-export default function ProfileCard({ persona, kind, tones = {} }) {
+export default function ProfileCard({ persona, kind, tones = {}, onInterview }) {
   const { intro, badges } = PROFILE_FIELDS[kind]
   const shown = badges.filter(key => persona[key])
   return (
     <article className="persona-card" aria-label={persona.name}>
       <header className="card-header">
         <div className="persona-meta">
-          <div className="persona-avatar" aria-hidden="true">{getInitials(persona.name)}</div>
+          <div className="persona-avatar"><Sigil name={persona.name} /></div>
           <div>
             <h2 className="persona-name">{persona.name}</h2>
             <p className="persona-title">{persona.jobTitle}</p>
@@ -55,6 +55,7 @@ export default function ProfileCard({ persona, kind, tones = {} }) {
           <p className="hook-text">“{persona.messagingHook}”</p>
         </section>
         <div className="card-actions">
+          {onInterview && <button type="button" className="interview-btn" onClick={event => { event.stopPropagation(); onInterview() }}>Interview {persona.name.split(/\s+/)[0]}</button>}
           <CopyButton text={() => profileToMarkdown(persona, kind)} label={`Copy profile of ${persona.name}`}>Copy profile</CopyButton>
         </div>
       </div>

@@ -61,8 +61,9 @@ export default function AboutPage() {
                 ))}
               </div>
               <p>
-                Generation takes around thirty seconds. Nothing is saved: close the tab and the profiles are gone, so
-                copy them or export the PDF if you want to keep them.
+                Generation takes around thirty seconds, and each profile appears as soon as it is written. Nothing is saved: close the tab and the profiles are gone, so
+                copy them, share them as a link or export the PDF if you want to keep
+                them.
               </p>
             </section>
 
@@ -111,6 +112,15 @@ export default function AboutPage() {
                 Once the three are on screen you can compare them side by side, edit your description or generate again,
                 copy them as Markdown, or export a PDF. Nothing is copied to your clipboard until you press a copy button.
               </p>
+              <p>
+                You can also talk to any of the three: up to eight questions each, answered in character by AI. It is
+                practice for the real conversation, and what they say can be wrong.
+              </p>
+              <p>
+                To see a finished result first, open a sample: it ships with the site, describes an invented business and
+                opens without an AI request. You can also share your own three as a link. The profiles travel inside the link
+                itself, so anyone who has it can read them.
+              </p>
             </section>
 
             <section className="doc-section" id="limits">
@@ -131,8 +141,9 @@ export default function AboutPage() {
               <p>
                 A React single-page app built with Vite and hosted on GitHub Pages. Generation runs through a
                 Cloudflare Worker that holds the API key, pins the model and prompt, enforces per-IP and global rate
-                limits, validates every image and URL, and checks the model output against a schema before the browser
-                ever sees it. The browser never holds a key and never talks to Anthropic directly.
+                limits, validates every image, and checks each generated profile before the browser ever sees it.
+                Profiles and interview answers stream back as they are written; interview answers are free text and are
+                not checked for content. The browser never holds a key and never talks to Anthropic directly.
               </p>
               <ul className="stack-list">
                 <li>React + Vite</li>

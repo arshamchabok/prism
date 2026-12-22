@@ -1,5 +1,5 @@
 import ProfileCard from './ProfileCard.jsx'
 
-export default function PersonaCard({ persona }) {
-  return <ProfileCard persona={persona} kind="main" />
+export default function PersonaCard(props) {
+  return <ProfileCard {...props} kind="main" />
 }

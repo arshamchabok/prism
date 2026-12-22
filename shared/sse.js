@@ -1,0 +1,67 @@
+// Server-sent events, both directions. The Worker reads Anthropic's stream and
+// writes its own; the browser reads the Worker's.
+
+export const sseEvent = (event, data = {}) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
+
+export const isEventStream = value => value?.split(';')[0].trim().toLowerCase() === 'text/event-stream'
+
+// Yields { event, data } with data already parsed. Network chunks fall anywhere,
+// including inside a character or between \r and \n, so nothing is read until
+// its line is whole. An unfinished event at the end is dropped, as the format
+// requires. Leaving the loop early cancels the source.
+export async function* readEvents(body) {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let event = ''
+  let data = []
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) return
+      buffer += decoder.decode(value, { stream: true })
+      let match
+      while ((match = /\r\n|\n|\r(?!$)/.exec(buffer))) {
+        const line = buffer.slice(0, match.index)
+        buffer = buffer.slice(match.index + match[0].length)
+        if (line === '') {
+          if (data.length) yield { event: event || 'message', data: JSON.parse(data.join('\n')) }
+          event = ''
+          data = []
+        } else if (line.startsWith('event:')) event = line.slice(6).trim()
+        else if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''))
+      }
+    }
+  } finally {
+    reader.cancel().catch(() => {})
+  }
+}
+
+// Feeds on JSON text in pieces and returns each object that sits directly in
+// the outermost array as soon as its closing brace arrives. Works for both
+// {"personas":[...]} and a bare array.
+export function createItemScanner() {
+  const stack = []
+  let item = null
+  let inString = false
+  let escaped = false
+  return text => {
+    const complete = []
+    for (const char of text) {
+      if (item !== null) item += char
+      if (inString) {
+        if (escaped) escaped = false
+        else if (char === '\\') escaped = true
+        else if (char === '"') inString = false
+      } else if (char === '"') inString = stack.length > 0
+      else if (char === '{' || char === '[') {
+        if (char === '{' && item === null && stack.at(-1) === '[') item = char
+        stack.push(char)
+      } else if (char === '}' || char === ']') {
+        stack.pop()
+        if (char === '}' && item !== null && stack.at(-1) === '[') { complete.push(JSON.parse(item)); item = null }
+      }
+    }
+    return complete
+  }
+}

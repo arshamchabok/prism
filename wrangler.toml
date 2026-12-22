@@ -1,6 +1,8 @@
 name = "prismapi"
 main = "worker.js"
 compatibility_date = "2026-05-17"
+# Lets the Worker stop a generation when the visitor closes the page.
+compatibility_flags = ["enable_request_signal"]
 
 [build]
 command = ""
@@ -17,6 +19,18 @@ simple = { limit = 5, period = 60 }
 name = "GLOBAL_LIMITER"
 namespace_id = "1002"
 simple = { limit = 30, period = 60 }
+
+# Interviews are cheap and come in bursts, so they are counted separately. Two
+# bindings that share a namespace_id would share their counters.
+[[ratelimits]]
+name = "INTERVIEW_IP_LIMITER"
+namespace_id = "1003"
+simple = { limit = 10, period = 60 }
+
+[[ratelimits]]
+name = "INTERVIEW_GLOBAL_LIMITER"
+namespace_id = "1004"
+simple = { limit = 60, period = 60 }
 
 [observability]
 enabled = false

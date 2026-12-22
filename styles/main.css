@@ -626,7 +626,7 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr));
   gap: 1.15rem;
-  align-items: start;
+  align-items: stretch;
 }
 
 /* A card and its open/close control behave as one surface. */
@@ -636,7 +636,7 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
   min-width: 0;
   cursor: pointer;
 }
-.persona-slot .persona-card { border-radius: var(--r-lg) var(--r-lg) 0 0; height: 100%; }
+.persona-slot .persona-card { border-radius: var(--r-lg) var(--r-lg) 0 0; flex: 1; }
 
 .persona-toggle {
   display: flex;
@@ -810,7 +810,7 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
 }
 .hook-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; margin-bottom: 0.3rem; }
 .hook-head .section-label { margin: 0; }
-.card-actions { display: flex; justify-content: flex-end; }
+.card-actions { display: flex; align-items: center; justify-content: flex-end; gap: 0.5rem; }
 .copy-btn {
   min-height: 30px;
   padding: 0 0.75rem;
@@ -853,6 +853,121 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
 .tone-rose { --tone: #fda4af; }
 .tone-blue { --tone: #93c5fd; }
 .tone-orange { --tone: #fdba74; }
+
+/* ---------------------------------------------------------- spectrum
+   One beam in, three people out: each ray ends above the card it belongs to
+   and lights when that profile arrives. */
+
+.spectrum { display: none; }
+@media (min-width: 1130px) {
+  .spectrum { display: block; width: 100%; height: 120px; margin-top: -1.2rem; overflow: visible; }
+}
+.spectrum path { vector-effect: non-scaling-stroke; stroke-linecap: round; stroke-linejoin: round; }
+.spectrum-beam { stroke: #fff; stroke-width: 2; filter: drop-shadow(0 0 6px rgba(255, 255, 255, 0.8)); }
+.spectrum-prism { stroke: var(--text); stroke-width: 1.6; fill: var(--ink-2); }
+.spectrum-ray { stroke: var(--ray); stroke-width: 2.5; stroke-dasharray: 1; stroke-dashoffset: 1; filter: drop-shadow(0 0 7px var(--ray)); transition: stroke-dashoffset 0.7s cubic-bezier(0.23, 1, 0.32, 1); }
+.spectrum-ray.is-lit { stroke-dashoffset: 0; animation: ray-out 0.7s cubic-bezier(0.23, 1, 0.32, 1) backwards; }
+.ray-1 { --ray: #fb7185; }
+.ray-2 { --ray: #fbbf24; animation-delay: 0.06s !important; }
+.ray-3 { --ray: #22d3ee; animation-delay: 0.12s !important; }
+@keyframes ray-out { from { stroke-dashoffset: 1; } }
+
+.sigil { width: 100%; height: 100%; border-radius: 50%; display: block; }
+
+/* A place held for someone still being written. */
+.persona-wait {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  min-height: 26rem;
+  padding: 1.6rem 1.4rem;
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-lg);
+}
+.persona-wait i { height: 0.7rem; border-radius: 999px; background: rgba(255, 255, 255, 0.07); animation: wait 1.6s ease-in-out infinite alternate; }
+.persona-wait i:nth-child(1) { width: 55%; }
+.persona-wait i:nth-child(2) { width: 75%; margin-bottom: 1.2rem; }
+.persona-wait i:nth-child(4) { width: 88%; }
+.persona-wait i:nth-child(5) { width: 62%; }
+@keyframes wait { from { opacity: 0.45; } }
+
+/* ---------------------------------------------------------- interview */
+
+.interview-btn {
+  min-height: 34px;
+  padding: 0 1rem;
+  margin-right: auto;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--beam-ink);
+  background: var(--card-beam);
+  border: none;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: filter 0.18s ease, transform 0.16s ease-out;
+}
+.interview-btn:hover { filter: brightness(1.1); }
+
+.interview {
+  --card-beam: #fb7185;
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: min(32rem, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  color: var(--text);
+  background: var(--panel-solid);
+  border: none;
+  border-left: 1px solid var(--line-strong);
+  box-shadow: var(--shadow);
+  cursor: default;
+}
+.interview.tone-2 { --card-beam: #fbbf24; }
+.interview.tone-3 { --card-beam: #22d3ee; }
+.interview[open] { animation: drawer-in 0.32s cubic-bezier(0.32, 0.72, 0, 1); }
+.interview::backdrop { background: rgba(3, 3, 8, 0.66); }
+@keyframes drawer-in { from { transform: translateX(100%); } }
+.interview-body { display: flex; flex-direction: column; height: 100%; gap: 0.9rem; padding: 1.2rem 1.3rem; }
+.interview-head { display: flex; align-items: center; gap: 0.8rem; padding-bottom: 1rem; border-bottom: 1px solid var(--line); }
+.interview-head > div:nth-child(2) { min-width: 0; }
+.interview-head .upload-clear { font-size: 1.5rem; }
+.interview-head h2 { font-size: 1.05rem; font-weight: 600; letter-spacing: 0; line-height: 1.4; }
+.interview-head p { font-size: 0.8rem; color: var(--text-2); line-height: 1.5; }
+.interview-log { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1.4rem; scrollbar-width: thin; }
+.interview-intro { font-size: 0.88rem; color: var(--text-2); line-height: 1.65; }
+.turn { display: flex; flex-direction: column; gap: 0.7rem; overflow-wrap: anywhere; }
+.turn-question { align-self: flex-end; max-width: 85%; padding: 0.55rem 0.95rem; font-size: 0.88rem; line-height: 1.55; background: rgba(255, 255, 255, 0.08); border-radius: 16px 16px 4px 16px; }
+.turn-answer { font-family: 'Instrument Serif', Georgia, serif; font-size: 1.28rem; line-height: 1.45; white-space: pre-line; padding-left: 0.9rem; border-left: 2px solid var(--card-beam); }
+.turn-waiting { display: flex; gap: 5px; padding: 0.6rem 0 0.6rem 0.9rem; border-left: 2px solid var(--card-beam); }
+.turn-waiting i { width: 6px; height: 6px; border-radius: 50%; background: var(--card-beam); animation: wait 0.5s ease-in-out infinite alternate; }
+.turn-waiting i:nth-child(2) { animation-delay: 0.15s; }
+.turn-waiting i:nth-child(3) { animation-delay: 0.3s; }
+.interview-ideas { display: flex; flex-direction: column; gap: 0.4rem; }
+.interview-ideas button {
+  padding: 0.55rem 0.9rem;
+  text-align: left;
+  font-size: 0.83rem;
+  line-height: 1.5;
+  color: var(--text-2);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: color 0.18s ease, border-color 0.18s ease;
+}
+.interview-ideas button:hover { color: var(--text); border-color: var(--card-beam); }
+.interview-form { display: flex; gap: 0.5rem; }
+.interview-form input { flex: 1; min-width: 0; padding: 0.6rem 1.1rem; font-size: 1rem; background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-strong); border-radius: 999px; }
+.interview-form input::placeholder { color: var(--text-3); }
+.interview-form .generate-btn { background: var(--card-beam); box-shadow: none; }
+.interview .interview-foot { flex-wrap: nowrap; justify-content: space-between; gap: 1rem; min-height: 30px; padding: 0; border: none; font-size: 0.76rem; color: var(--text-3); }
+
+.sample-pill { color: var(--beam-lift); border-color: color-mix(in srgb, var(--beam) 50%, transparent); background: var(--beam-wash); }
+a.reset-btn { text-decoration: none; }
+
+/* Presses answer immediately. */
+:is(.generate-btn, .reset-btn, .download-pdf-btn, .copy-btn, .interview-btn, .example-pill, .vp-launch-btn):active:not(:disabled) { transform: scale(0.97); }
 
 /* ---------------------------------------------------------- documents (about / privacy) */
 
@@ -1035,7 +1150,7 @@ footer {
 
 /* Printing the results page gives ink on paper, not the dark stage. */
 @media print {
-  .prism-background, .cardnav, footer, .results-actions, .view-switch, .generation-actions, .persona-toggle, .copy-btn { display: none !important; }
+  .prism-background, .cardnav, footer, .spectrum, .interview, .interview-btn, .results-actions, .view-switch, .generation-actions, .persona-toggle, .copy-btn { display: none !important; }
   html, body { background: #fff; }
   :root, .persona-card { --text: #111; --text-2: #333; --text-3: #555; --line: #ccc; --line-strong: #999; --panel-raised: #fff; --panel-solid: #fff; }
   .badge { --tone: #333; }

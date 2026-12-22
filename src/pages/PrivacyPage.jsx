@@ -7,13 +7,15 @@ const GLANCE = [
   ['No account', 'Prism asks for no sign-in, no email, and no payment details.'],
   ['Nothing stored by Prism', 'Inputs and results live in page memory until you reset, navigate away, or reload.'],
   ['No trackers', 'No analytics, no advertising, no third-party scripts. Fonts and images ship with the site.'],
-  ['Three processors', 'GitHub Pages serves the page, Cloudflare handles the request, Anthropic generates the profiles.'],
+  ['Three processors', 'GitHub Pages serves the page, Cloudflare handles requests, Anthropic writes the profiles and interview answers.'],
 ]
 
 const CONTENTS = [
   ['glance', 'At a glance'],
   ['sent', 'What gets sent'],
   ['images', 'Images and URLs'],
+  ['interviews', 'Interviews'],
+  ['sharing', 'Samples and share links'],
   ['storage', 'Storage and retention'],
   ['providers', 'Who processes it'],
   ['limits', 'Rate limits and abuse'],
@@ -55,15 +57,15 @@ export default function PrivacyPage() {
             <section className="doc-section" id="sent">
               <h2>What gets sent</h2>
               <p>
-                Your input does not leave your browser until you press Generate, or Generate again on a set of results.
-                At that point Prism sends your description, the fitness goal if you picked one, and any attached image
+                Your input does not leave your browser until you press Generate, Generate again, or ask a profile a
+                question. When you generate, Prism sends your description, the fitness goal if you picked one, and any attached image
                 or URL to a Cloudflare Worker, which forwards
                 the request to Anthropic’s API. Only submit material you are comfortable sharing with those two
                 services.
               </p>
               <p>
-                The Worker accepts one bounded message against a fixed prompt and model. It does not accept arbitrary
-                instructions, and it strips provider response headers and metadata before anything reaches your
+                The Worker takes bounded input against prompts and models it chooses itself. The browser cannot send
+                it new instructions of its own, and it strips provider response headers and metadata before anything reaches your
                 browser.
               </p>
             </section>
@@ -79,6 +81,35 @@ export default function PrivacyPage() {
               <p>
                 For a URL, Prism removes the query string and fragment, rejects embedded credentials, and sends only
                 the bare address as context. The page itself is never fetched or inspected.
+              </p>
+            </section>
+
+            <section className="doc-section" id="interviews">
+              <h2>Interviews</h2>
+              <p>
+                Each time you ask a question, Prism sends the whole profile you are talking to, the business
+                description, your earlier questions and the answers to them in that conversation, and the new question.
+                It goes through the same Cloudflare Worker to Anthropic. The uploaded image is not sent again, though
+                the profile may describe what was in it. This applies to sample and shared profiles too.
+              </p>
+              <p>
+                Answers are written by AI, are not checked before you see them, and can be wrong. Conversations stay in
+                page memory and are gone when you leave the results or reload. Prism stores and logs none of it.
+              </p>
+            </section>
+
+            <section className="doc-section" id="sharing">
+              <h2>Samples and share links</h2>
+              <p>
+                Sample results are written into the site. Opening one sends nothing to the Worker or to Anthropic;
+                asking a sample profile a question does, as described above.
+              </p>
+              <p>
+                A share link carries the whole result inside the link: the tool, your description and the three
+                profiles, compressed but not encrypted. Anyone who has the link can read all of it, so treat it like the
+                content itself. Prism keeps no copy on a server, which also means a link cannot be revoked or expired.
+                The data sits after the # in the address, which your browser does not send to GitHub Pages. It can still
+                be saved in browser history and in whatever app you paste it into.
               </p>
             </section>
 
@@ -110,8 +141,8 @@ export default function PrivacyPage() {
             <section className="doc-section" id="limits">
               <h2>Rate limits and abuse</h2>
               <p>
-                Prism is a public, anonymous service, so requests are limited to five per IP address per minute and
-                thirty per minute per Cloudflare location. Those are abuse mitigations rather than a billing cap, and
+                Prism is a public, anonymous service, so requests are limited. Generation allows five per IP address
+                per minute and thirty per minute per Cloudflare location; interview questions allow ten and sixty. Those are abuse mitigations rather than a billing cap, and
                 the counters are eventually consistent. If you hit one, the tool tells you to wait a minute.
               </p>
             </section>

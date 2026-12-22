@@ -10,6 +10,7 @@ import CardNav from './components/CardNav.jsx'
 const Prism = lazy(() => import('./components/Prism.jsx'))
 const AboutPage = lazy(() => import('./pages/AboutPage.jsx'))
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage.jsx'))
+const SharedPage = lazy(() => import('./pages/SharedPage.jsx'))
 
 const TITLES = {
   '/': 'Prism — AI customer persona generator',
@@ -25,9 +26,10 @@ function RouteEffects() {
   const { pathname } = useLocation()
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' })
-    document.title = TITLES[pathname] || 'Prism — page not found'
+    const shared = pathname.startsWith('/s/')
+    document.title = shared ? 'Shared profiles — Prism' : TITLES[pathname] || 'Prism — page not found'
     // Tints the background beam to match the tool you are in.
-    document.documentElement.dataset.route = pathname === '/' ? 'main' : pathname.slice(1)
+    document.documentElement.dataset.route = shared || pathname === '/' ? 'main' : pathname.slice(1)
   }, [pathname])
   return null
 }
@@ -60,6 +62,7 @@ export default function App() {
         <Route path="/fitness" element={<FitnessPage />} />
         <Route path="/about" element={<AboutPage />} />
         <Route path="/privacy" element={<PrivacyPage />} />
+        <Route path="/s/:data" element={<SharedPage />} />
         <Route path="*" element={
           <div id="app">
             <CardNav />

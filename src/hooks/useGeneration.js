@@ -9,6 +9,9 @@ export function useGeneration(kind) {
   const [description, setDescription] = useState('')
   const [error, setError] = useState('')
   const [retryAt, setRetryAt] = useState(0)
+  // Profiles received so far while a streamed generation is still running.
+  const [arriving, setArriving] = useState([])
+  const [isSample, setIsSample] = useState(false)
   const active = useRef(null)
   // What produced the profiles on screen, so they can be run again.
   const last = useRef(null)
@@ -22,14 +25,18 @@ export function useGeneration(kind) {
     active.current = controller
     setError('')
     setRetryAt(0)
+    setArriving([])
     setView('loading')
     toTop()
     try {
-      const result = await requestPersonas(kind, input, extra, controller.signal)
+      const result = await requestPersonas(kind, input, extra, controller.signal, {
+        onPersona: persona => { if (active.current === controller) setArriving(list => [...list, persona]) },
+      })
       if (active.current !== controller) return
       last.current = { input, extra }
       setDescription(input || 'Uploaded image')
       setPersonas(result)
+      setIsSample(false)
       setView('results')
     } catch (err) {
       if (active.current !== controller || controller.signal.aborted) return
@@ -57,8 +64,16 @@ export function useGeneration(kind) {
     setDescription('')
     show('input')
   }
+  // A prepared result, for looking around without spending a generation.
+  const showSample = sample => {
+    last.current = null
+    setPersonas(sample.personas)
+    setDescription(sample.description)
+    setIsSample(true)
+    show('results')
+  }
   return {
-    view, personas, description, error, retryAt, cancel, reset,
+    arriving, isSample, showSample, view, personas, description, error, retryAt, cancel, reset,
     handleGenerate: (input, extra) => start(input, extra, 'input'),
     regenerate: () => { if (last.current) start(last.current.input, last.current.extra, 'results') },
     edit: () => show('input'),

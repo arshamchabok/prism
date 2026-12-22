@@ -27,32 +27,35 @@ export const CHOICES = {
 const canonical = (key, value) => CHOICES[key]?.find(choice => choice.toLowerCase() === value.toLowerCase()) ?? value
 const text = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 2000
 
+export function validatePersona(persona, kind) {
+  if (!Object.hasOwn(FIELDS, kind)) throw new Error('Unknown tool.')
+  if (!persona || typeof persona !== 'object' || !Number.isInteger(persona.age) || persona.age < 1 || persona.age > 120) throw new Error('The AI returned an invalid profile. Please try again.')
+  const result = { age: persona.age }
+  for (const key of [...COMMON, ...FIELDS[kind]]) {
+    if (!text(persona[key])) throw new Error('The AI returned an incomplete profile. Please try again.')
+    result[key] = canonical(key, persona[key].trim())
+  }
+  for (const key of LISTS[kind]) {
+    if (!Array.isArray(persona[key]) || persona[key].length < 3 || !persona[key].slice(0, 3).every(text)) throw new Error('The AI returned incomplete profile details. Please try again.')
+    // A fourth item is not worth discarding a generation that was paid for.
+    result[key] = persona[key].slice(0, 3).map(item => item.trim())
+  }
+  // Supplementary: an older Worker does not send it, and a malformed set
+  // should cost the reader this section rather than the whole result.
+  const questions = persona.interviewQuestions
+  if (Array.isArray(questions) && questions.length >= 3 && questions.slice(0, 3).every(text)) result.interviewQuestions = questions.slice(0, 3).map(item => item.trim())
+  for (const key of ['imageReaction', 'urlReaction']) {
+    if (persona[key] != null) {
+      if (!text(persona[key])) throw new Error('The AI returned invalid profile details. Please try again.')
+      result[key] = persona[key].trim()
+    }
+  }
+  return result
+}
+
 export function validatePersonas(value, kind) {
   if (!Object.hasOwn(FIELDS, kind) || !Array.isArray(value) || value.length !== 3) throw new Error('The AI returned incomplete profiles. Please try again.')
-  return value.map(persona => {
-    if (!persona || typeof persona !== 'object' || !Number.isInteger(persona.age) || persona.age < 1 || persona.age > 120) throw new Error('The AI returned an invalid profile. Please try again.')
-    const result = { age: persona.age }
-    for (const key of [...COMMON, ...FIELDS[kind]]) {
-      if (!text(persona[key])) throw new Error('The AI returned an incomplete profile. Please try again.')
-      result[key] = canonical(key, persona[key].trim())
-    }
-    for (const key of LISTS[kind]) {
-      if (!Array.isArray(persona[key]) || persona[key].length < 3 || !persona[key].slice(0, 3).every(text)) throw new Error('The AI returned incomplete profile details. Please try again.')
-      // A fourth item is not worth discarding a generation that was paid for.
-      result[key] = persona[key].slice(0, 3).map(item => item.trim())
-    }
-    // Supplementary: an older Worker does not send it, and a malformed set
-    // should cost the reader this section rather than the whole result.
-    const questions = persona.interviewQuestions
-    if (Array.isArray(questions) && questions.length >= 3 && questions.slice(0, 3).every(text)) result.interviewQuestions = questions.slice(0, 3).map(item => item.trim())
-    for (const key of ['imageReaction', 'urlReaction']) {
-      if (persona[key] != null) {
-        if (!text(persona[key])) throw new Error('The AI returned invalid profile details. Please try again.')
-        result[key] = persona[key].trim()
-      }
-    }
-    return result
-  })
+  return value.map(persona => validatePersona(persona, kind))
 }
 
 export function parsePersonas(data, kind) {

@@ -1,4 +1,8 @@
-import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, TEXT_LIMIT } from '../shared/personas.js'
+import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, TEXT_LIMIT, validatePersona } from '../shared/personas.js'
+import { isEventStream, readEvents } from '../shared/sse.js'
+
+const API_URL = import.meta.env.VITE_API_URL || 'https://prismapi.arshamchabok.workers.dev'
+const TIME_LIMIT = 90000
 
 // Seconds until a retry is worthwhile, or undefined when the header is missing
 // or unreadable (an older Worker does not expose it to the browser).
@@ -8,7 +12,89 @@ export function parseRetryAfter(value, now = Date.now()) {
   return seconds > 0 ? Math.min(seconds, 600) : undefined
 }
 
-export async function requestPersonas(kind, description, extra, signal) {
+export function rateLimitError(response) {
+  const error = new Error('Too many requests. Please wait a minute and try again.')
+  const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
+  if (retryAfter) error.retryAfter = retryAfter
+  return error
+}
+
+export const apiUrl = path => path === '/' ? API_URL : new URL(path, API_URL).href
+
+// One request to the Worker with the shared time limit and cancellation, which
+// both keep applying while `read` consumes the body. `lost` is what to say if
+// the connection drops after the reply has begun.
+export async function callWorker(path, body, { signal, stream, lost, read }) {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  signal?.addEventListener('abort', abort, { once: true })
+  if (signal?.aborted) controller.abort()
+  let timedOut = false
+  const timer = setTimeout(() => { timedOut = true; controller.abort() }, TIME_LIMIT)
+  try {
+    let response
+    try {
+      response = await fetch(apiUrl(path), {
+        method: 'POST', headers: { 'Content-Type': 'application/json', ...(stream ? { Accept: 'text/event-stream' } : {}) },
+        credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal,
+        body: JSON.stringify(body),
+      })
+    } catch (error) {
+      if (error instanceof TypeError) throw Object.assign(new Error('Could not connect. Check your connection and try again.'), { offline: true })
+      throw error
+    }
+    try { return await read(response) }
+    catch (error) {
+      // What fetch reports when a body stops arriving part-way.
+      if (error instanceof TypeError) throw new Error(lost)
+      throw error
+    }
+  } catch (error) {
+    if (timedOut) throw new Error('Generation took too long. Please try again.')
+    throw error
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
+function failure(status) {
+  if (status === 413) return new Error('This image is too large. Please choose a smaller image.')
+  if (status === 400) return new Error('The request could not be processed. Check your description and image, then try again.')
+  if (status === 422) return new Error('The AI declined to write profiles for this description. Please reword it and try again.')
+  if (status === 504) return new Error('Generation took too long. Please try again.')
+  return new Error('Persona generation is temporarily unavailable. Please try again shortly.')
+}
+
+const LOST = 'The connection was lost before the profiles were finished. Please try again.'
+
+async function readPersonas(response, kind, onPersona) {
+  if (response.status === 429) throw rateLimitError(response)
+  if (!response.ok) throw failure(response.status)
+  if (!isEventStream(response.headers.get('Content-Type'))) {
+    const personas = parsePersonas(await response.json(), kind)
+    personas.forEach((persona, index) => onPersona?.(persona, index))
+    return personas
+  }
+  const personas = []
+  for await (const { event, data } of readEvents(response.body)) {
+    if (event === 'persona') {
+      if (data.index !== personas.length) throw new Error('The AI returned incomplete profiles. Please try again.')
+      const persona = validatePersona(data.persona, kind)
+      personas.push(persona)
+      onPersona?.(persona, data.index)
+    } else if (event === 'error') throw failure(data.status)
+    else if (event === 'done') {
+      if (personas.length !== 3) throw new Error('The AI returned incomplete profiles. Please try again.')
+      return personas
+    }
+  }
+  throw new Error(LOST)
+}
+
+// `onPersona(persona, index)` is called for each profile as it is finished. The
+// promise can still reject after that, if the rest never arrives.
+export async function requestPersonas(kind, description, extra, signal, { onPersona } = {}) {
   const input = description.trim()
   const hasImage = ['fashion', 'plate'].includes(kind) && extra
   if (input.length > TEXT_LIMIT || (!hasImage && input.length < (kind === 'main' ? 10 : 5))) throw new Error('Please add a short description (up to 800 characters).')
@@ -22,39 +108,10 @@ export async function requestPersonas(kind, description, extra, signal) {
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(extra.mediaType) || typeof extra.base64 !== 'string' || extra.base64.length > Math.ceil(IMAGE_LIMIT / 3) * 4) throw new Error('Choose a JPEG, PNG, or WebP image under 4 MB.')
     content = [{ type: 'image', source: { type: 'base64', media_type: extra.mediaType, data: extra.base64 } }, { type: 'text', text: content }]
   }
-  const controller = new AbortController()
-  const abort = () => controller.abort()
-  signal?.addEventListener('abort', abort, { once: true })
-  if (signal?.aborted) controller.abort()
-  let timedOut = false
-  const timer = setTimeout(() => { timedOut = true; controller.abort() }, 90000)
-  try {
-    const response = await fetch(import.meta.env.VITE_API_URL || 'https://prismapi.arshamchabok.workers.dev', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: controller.signal,
-      // The browser names a tool; the Worker owns the model, the prompt and
-      // the token ceiling, so none of them can be changed from here.
-      body: JSON.stringify({ tool: kind, messages: [{ role: 'user', content }] }),
-    })
-    if (!response.ok) {
-      if (response.status === 429) {
-        const error = new Error('Too many requests. Please wait a minute and try again.')
-        const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
-        if (retryAfter) error.retryAfter = retryAfter
-        throw error
-      }
-      if (response.status === 422) throw new Error('The AI declined to write profiles for this description. Please reword it and try again.')
-      if (response.status === 413) throw new Error('This image is too large. Please choose a smaller image.')
-      if (response.status === 400) throw new Error('The request could not be processed. Check your description and image, then try again.')
-      throw new Error('Persona generation is temporarily unavailable. Please try again shortly.')
-    }
-    return parsePersonas(await response.json(), kind)
-  } catch (error) {
-    if (timedOut) throw new Error('Generation took too long. Please try again.')
-    if (error instanceof TypeError) throw new Error('Could not connect. Check your connection and try again.')
-    throw error
-  } finally {
-    clearTimeout(timer)
-    signal?.removeEventListener('abort', abort)
-  }
+  // The browser names a tool; the Worker owns the model, the prompt and the
+  // token ceiling, so none of them can be changed from here.
+  return callWorker('/', { tool: kind, messages: [{ role: 'user', content }] }, {
+    signal, stream: Boolean(onPersona), lost: LOST,
+    read: response => readPersonas(response, kind, onPersona),
+  })
 }

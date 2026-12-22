@@ -1,12 +1,82 @@
 # Prism
 
-A React application for exploring fictional customer personas across general products, fashion, B2B software, restaurants, and fitness. Vite builds the frontend for GitHub Pages at `/prism/`; a separate Cloudflare Worker calls Anthropic.
+**Describe what you sell. Get three customers who disagree with each other, then interview them.**
 
-Every tool is one screen: the title sits high, the input panel sits low in the space beneath it, with example prompts under the panel and nothing below that. No scrolling on the way to generating, measured at 0px overflow on all five tools from 1920x1080 down to 1024x640. The panel draws no internal rules — the panel edge carries the focus state instead. The four industry tools live in the toolbar menu. On the results view, clicking a profile opens it full width at a larger reading size.
+**[Try it live](https://arshamchabok.github.io/prism/)**: every tool has a finished example that opens without an AI request.
 
-Each profile ends with three interview questions written to test whether it is wrong. Results can be read as cards or compared side by side, copied as Markdown (one profile or all three), exported as a PDF, edited and re-run. A failed or cancelled re-run keeps the profiles already on screen. Ctrl/Cmd + Enter submits, and Fashion and Plate accept a pasted image.
+![Prism home screen](docs/home.png)
 
-`src/data/profileFields.js` lists what each tool's profile shows; the cards, compare table and copied text all read from it. The PDF keeps its own labels in `src/utils/downloadPdf.js`. Menu photos in `public/assets/*.webp` are resized from the originals in `assets/`, and load with the menu's animation libraries only when the menu is used.
+Prism is a React app for rehearsing customer research. From one short description it writes three deliberately different fictional customers, each with three interview questions designed to prove the profile wrong. Five tools cover general products, fashion, B2B software, restaurants and fitness. The profiles are hypotheses to test with real people, not research.
+
+| Three profiles | Side by side |
+| --- | --- |
+| ![Three generated profiles](docs/results.png) | ![Profiles compared in a table](docs/compare.png) |
+
+![Interviewing one of the profiles](docs/interview.png)
+
+- **Streaming results:** each profile appears as soon as it is written.
+- **Interviews:** ask a profile up to eight questions and it answers in character.
+- **Share links:** the whole result travels inside the URL, with no database.
+- **Take it with you:** compare view, copy as Markdown, PDF export, edit and re-run.
+
+## Engineering worth a look
+
+- **Profiles stream before the JSON is complete.** A small incremental scanner ([`shared/sse.js`](shared/sse.js)) picks each finished object out of the model's still-open array, so the Worker can validate and forward one person at a time. A bad profile ends the stream, and the upstream request is cancelled both then and when the visitor leaves.
+- **One validator, both sides.** [`shared/personas.js`](shared/personas.js) checks model output in the Worker and again in the browser, and the structured-output JSON schema is built from the same field lists ([`shared/schema.js`](shared/schema.js)).
+- **The browser cannot steer the model.** It names a tool and sends bounded data. The Worker owns the model, prompt, token ceiling and tuning, and rejects any other key.
+- **Share links are treated as hostile input.** [`src/utils/shareLink.js`](src/utils/shareLink.js) compresses a result with `CompressionStream`; decoding caps the encoded length, caps the inflated size while reading (zip bombs), and runs the profiles through the same validator.
+- **Interview history is data, not turns.** Earlier answers are held by the browser, so they arrive as JSON inside one user message rather than being replayed as assistant turns that a visitor could forge.
+- **Privacy by construction.** No accounts, analytics, cookies or browser storage. Images are re-encoded in the browser to strip metadata, URL query strings are removed, and the production build ships a Content Security Policy.
+- **Light where it can be.** The PDF library and menu assets load only when used, the WebGL background is capped at 30fps and recovers from context loss, and reduced-motion preferences are honoured.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph Browser["Browser (React, on GitHub Pages)"]
+    UI[Five generator tools] --> V1[Shared validator]
+    Link["Share link (#/s/…)"] --> V1
+    Samples[Built-in examples] --> UI
+  end
+  subgraph Worker["Cloudflare Worker"]
+    Limits[Origin check and rate limits] --> Generate["POST /"]
+    Limits --> Interview["POST /interview"]
+    Generate --> V2[Scanner and validator]
+  end
+  UI -- "tool + description or image" --> Limits
+  UI -- "profile + history + question" --> Limits
+  Generate --> Sonnet[Claude Sonnet]
+  Interview --> Haiku[Claude Haiku]
+  Sonnet -- stream --> V2
+  V2 -- "one profile per event" --> V1
+  Haiku -- "text, streamed through the Worker" --> UI
+```
+
+## Decisions and trade-offs
+
+| Decision | Why | What it costs |
+| --- | --- | --- |
+| Static site plus one Worker | Nothing to run or patch, and the API key stays server-side | No accounts or saved history |
+| Share links carry the data | No database, so nothing to store or leak | Long URLs, readable by anyone who has one, and no way to revoke them |
+| Stateless interviews | The Worker keeps no sessions | The profile and history are sent every turn; the eight-question cap is checked against that history, so starting over resets it |
+| A larger model to generate, a smaller one to interview | Profiles need the quality; short answers in character do not need the same price | Two prompts and two cost profiles to maintain |
+| Interview answers stream unchecked | Text is useful as it arrives | They are not validated for content, so the UI labels them as AI-generated and renders them as plain text |
+| Rate limits instead of sign-in | Anyone can try it | Approximate, per Cloudflare location; not a spending cap |
+| Hash routing | Deep links work on GitHub Pages with no server rewrites | `#` in every URL |
+
+## Testing
+
+```sh
+npm test               # unit and Worker tests (node:test)
+npm run build
+npm run test:e2e       # Playwright, with axe accessibility checks
+npm run worker:check
+npm audit
+```
+
+Unit tests cover validation, the event reader at every possible chunk split, the item scanner, Worker limits and failure paths, share-link abuse cases and the built-in examples. Browser tests cover all five tools, streaming, interviews, share links, errors and cancellation, image validation, mobile layouts, keyboard navigation, PDF downloads and WCAG 2.1 AA checks with axe. AI responses are mocked, so tests send nothing to Anthropic. Pushing `main` publishes only after unit tests, the build and browser tests pass.
+
+Browser tests use installed Microsoft Edge on Windows and Playwright Chromium elsewhere (`npx playwright install --with-deps chromium` on Linux).
 
 ## Local development
 
@@ -17,56 +87,45 @@ npm ci
 npm run dev
 ```
 
-The development frontend runs at `http://localhost:3000`. For local generation, copy `.env.example` to `.env.local`, enable `VITE_API_URL=http://localhost:8787`, copy `.dev.vars.example` to `.dev.vars`, set your development API key, and run `npm run worker:dev` in a second terminal. Restart Vite after changing environment variables. Never put an API key in a `VITE_*` variable: these are public browser values.
+The frontend runs at `http://localhost:3000`. For local generation, copy `.env.example` to `.env.local` and enable `VITE_API_URL=http://localhost:8787`, copy `.dev.vars.example` to `.dev.vars`, set a development API key, and run `npm run worker:dev` in a second terminal. Restart Vite after changing environment variables. Never put an API key in a `VITE_*` variable: these are public browser values. `npm run preview` serves the production build at `http://localhost:4173/prism/`.
 
-## Verification
-
-```sh
-npm test
-npm run build
-npm run test:e2e
-npm run worker:check
-npm audit
-```
-
-Browser tests use installed Microsoft Edge on Windows and Playwright Chromium elsewhere. Install Chromium with `npx playwright install --with-deps chromium` on Linux. Tests mock AI responses; they cover all five generation flows, malformed output, errors, cancellation, image validation, sensitive URL removal, mobile layouts, keyboard navigation, comparing, copying and re-running results, WCAG 2.1 AA checks with axe on every view, and PDF downloads without sending test inputs to Anthropic. `npm run preview` serves the production build at `http://localhost:4173/prism/`.
+`src/data/profileFields.js` lists what each tool's profile shows; the cards, compare table and copied text read from it. The PDF keeps its own labels in `src/utils/downloadPdf.js`. Menu photos in `public/assets/*.webp` are resized from the originals in `assets/`.
 
 ## Deployment
 
-Pushing `main` runs `.github/workflows/deploy.yml`. Unit tests, production build, and browser tests must pass before GitHub Pages publishes. The frontend uses the existing Worker endpoint unless `VITE_API_URL` is supplied during the build.
+Pushing `main` runs `.github/workflows/deploy.yml` and publishes the frontend. It uses the existing Worker endpoint unless `VITE_API_URL` is supplied during the build.
 
-**The API Worker is deployed separately, and so deploy it whenever `worker.js` or `shared/` changes.** The frontend and Worker can ship in either order. Interview questions and the retry countdown appear once the Worker is deployed. Log in with `npx wrangler login`, ensure the `ANTHROPIC_API_KEY` Worker secret is configured (`npx wrangler secret put ANTHROPIC_API_KEY`), then run:
+**The API Worker is deployed separately: deploy it whenever `worker.js`, `wrangler.toml` or `shared/` changes.** Interviews need the current Worker; against an older one the site says they are not available yet, and generation still works. Log in with `npx wrangler login`, set the secret with `npx wrangler secret put ANTHROPIC_API_KEY`, then run:
 
 ```sh
 npm run worker:check
 npm run worker:deploy
 ```
 
-`wrangler.toml` includes both required rate-limiter bindings. The Worker fails closed if either binding or the API key is missing. Production accepts only `https://arshamchabok.github.io`; custom frontend hosts require an explicit comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`, not the production allowlist.
+`wrangler.toml` includes the four rate-limiter bindings. Each endpoint refuses to run if its bindings or the API key are missing. Production accepts only `https://arshamchabok.github.io`; other frontend hosts need a comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`.
 
-## Request format and model cost
+## API and model cost
 
-The browser sends `{ "tool": "main" | "fashion" | "deploy" | "plate" | "fitness", "messages": [one user message] }` and nothing else. The Worker owns the model, the system prompt, the token ceiling and every tuning flag, so none of them can be set from a browser. Any other key is rejected before a request reaches Anthropic.
+| | `POST /` | `POST /interview` |
+| --- | --- | --- |
+| Request | `{ tool, messages: [one user message] }` | `{ tool, persona, description, history, question }` |
+| Reply | JSON, or events `persona`, `done`, `error` with `Accept: text/event-stream` | Events `text`, `done`, `error` only |
+| Model | `claude-sonnet-5` | `claude-haiku-5-5` |
+| Output cap | 3,400 to 4,400 tokens by tool | 320 tokens |
+| Limits per minute | 5 per IP, 30 overall | 10 per IP, 60 overall |
 
-Generation cost is controlled in five places:
+Interview input is capped too: 8 questions, 300 characters per question, 2,000 per earlier answer, 800 for the description, 6,000 for the profile and 64 KB for the body.
 
-- **Model.** `claude-sonnet-5`, the current generation of the tier this app already used, at $2/$10 per million tokens against $3/$15 for `claude-sonnet-4-5`.
-- **Thinking off.** This is structured writing, not reasoning, and thinking tokens bill at output rates. Sonnet 5 runs adaptive thinking when the field is omitted, so leaving it out would have raised the bill for no gain.
-- **Prompts.** The five prompts share one core block covering the output contract, distinctness, the specificity test, voice, interview questions and safety; each tool block carries only its keys, its archetypes and its industry calibration.
-- **Per-tool `max_tokens`.** Between 3,400 and 4,400. Only tokens actually written are billed, while a truncated reply is billed and lost, so the caps leave headroom.
-- **Structured outputs.** Replies are held to a JSON schema built from the validator's own field lists (`shared/schema.js`), so a paid generation is less likely to be lost to a missing key or broken JSON. The schema cannot express "exactly three", so the prompt and validator enforce counts.
-
-The system prompt carries a `cache_control` breakpoint. Sonnet 5 only caches prefixes of at least 1,024 tokens and silently ignores shorter ones, so shorter tool prompts are billed at the full input rate. If Anthropic rejects an optional tuning field, the Worker retries once without it; no other failure is retried.
-
-These limits are cost *shaping*, not a cap. Set a spend limit in the Anthropic console as well.
+Cost is controlled by disabling thinking on both endpoints, capping output, and holding generation to a JSON schema so a paid reply is less likely to be lost to broken JSON. The generation system prompt carries a `cache_control` breakpoint, which only takes effect on prompts long enough to be cached. If Anthropic rejects an optional tuning field, the Worker retries once without it. These measures shape cost but do not cap it: set a spend limit in the Anthropic console too.
 
 ## Privacy and operational limits
 
-- Inputs and results stay in page memory; application code does not persist or log their contents. Generation sends input through Cloudflare to Anthropic. Hosting and API providers have their own retention policies, linked from the Privacy page.
-- Uploaded images are limited to 4 MB, resized to a maximum edge of 1568 pixels, and re-encoded in the browser to strip embedded metadata. Visible private information in an image remains visible. File names are not sent. Optional URL queries and fragments are removed, and embedded credentials are rejected; URLs are not fetched.
-- CORS is not authentication. This remains a public, anonymous service. Limits are five requests per IP per minute and thirty total requests per minute **per Cloudflare location**, using eventually consistent counters. These are abuse mitigations, not a global billing cap. Set appropriate provider spending limits and monitor usage; a higher-traffic release may need authenticated quotas or bot verification. See [Cloudflare's rate-limit documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
-- API errors are sanitized, responses are not cached, and model output is validated before rendering. AI output is fictional and requires customer research to validate.
-- Fonts are hosted locally. The PDF font is Noto Sans, distributed under the SIL Open Font License in `public/fonts/OFL.txt`. It supports Latin, Greek, and Cyrillic text; the app does not promise full PDF coverage of every writing system.
-- Build output, dependencies, credentials, and local Cloudflare metadata are ignored. Removing previously tracked cache files does not erase historical Git commits. Do not commit secrets.
+- Inputs, results and conversations stay in page memory; application code does not persist or log them. Generation and interviews go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key.
+- A share link contains the description and profiles, compressed but not encrypted.
+- Uploaded images are limited to 4 MB, resized to a maximum edge of 1568 pixels and re-encoded. Visible private information remains visible. File names are not sent. Optional URLs are never fetched; queries and fragments are removed and embedded credentials rejected.
+- CORS is not authentication. This is a public, anonymous service, and a higher-traffic release may need authenticated quotas or bot verification. See [Cloudflare's rate-limit documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
+- API errors are sanitised and responses are not cached. AI output is fictional and requires customer research to validate.
+- Fonts are hosted locally. The PDF font is Noto Sans, under the SIL Open Font License in `public/fonts/OFL.txt`. It covers Latin, Greek and Cyrillic; other writing systems are not guaranteed in the PDF.
+- Build output, dependencies, credentials and local Cloudflare metadata are ignored. Do not commit secrets.
 
-Legacy `about.html` and `clothing.html` links redirect to the maintained React routes.
+Legacy `about.html` and `clothing.html` links redirect to the current routes.

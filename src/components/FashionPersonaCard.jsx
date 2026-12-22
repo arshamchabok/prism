@@ -2,6 +2,6 @@ import ProfileCard from './ProfileCard.jsx'
 
 const TONES = { styleArchetype: 'tone-violet', monthlyBudget: 'tone-green' }
 
-export default function FashionPersonaCard({ persona }) {
-  return <ProfileCard persona={persona} kind="fashion" tones={TONES} />
+export default function FashionPersonaCard(props) {
+  return <ProfileCard {...props} kind="fashion" tones={TONES} />
 }
