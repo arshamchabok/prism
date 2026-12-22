@@ -1,0 +1,8 @@
+.doc-toc a[aria-current] {
+  color: var(--text);
+  border-color: var(--beam);
+}
+
+/* An odd row in the three-column field table takes the whole width, so no empty
+   cells show. */
+.field-table .field-row--wide { grid-column: 1 / -1; }

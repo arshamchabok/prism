@@ -1,5 +1,13 @@
 import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, TEXT_LIMIT } from '../shared/personas.js'
 
+// Seconds until a retry is worthwhile, or undefined when the header is missing
+// or unreadable (an older Worker does not expose it to the browser).
+export function parseRetryAfter(value, now = Date.now()) {
+  if (!value?.trim()) return undefined
+  const seconds = /^\d+$/.test(value.trim()) ? Number(value) : Math.ceil((Date.parse(value) - now) / 1000)
+  return seconds > 0 ? Math.min(seconds, 600) : undefined
+}
+
 export async function requestPersonas(kind, description, extra, signal) {
   const input = description.trim()
   const hasImage = ['fashion', 'plate'].includes(kind) && extra
@@ -29,7 +37,13 @@ export async function requestPersonas(kind, description, extra, signal) {
       body: JSON.stringify({ tool: kind, messages: [{ role: 'user', content }] }),
     })
     if (!response.ok) {
-      if (response.status === 429) throw new Error('Too many requests. Please wait a minute and try again.')
+      if (response.status === 429) {
+        const error = new Error('Too many requests. Please wait a minute and try again.')
+        const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
+        if (retryAfter) error.retryAfter = retryAfter
+        throw error
+      }
+      if (response.status === 422) throw new Error('The AI declined to write profiles for this description. Please reword it and try again.')
       if (response.status === 413) throw new Error('This image is too large. Please choose a smaller image.')
       if (response.status === 400) throw new Error('The request could not be processed. Check your description and image, then try again.')
       throw new Error('Persona generation is temporarily unavailable. Please try again shortly.')

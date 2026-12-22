@@ -1,14 +1,15 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { HashRouter, Routes, Route, Link, useLocation } from 'react-router-dom'
-const Prism = lazy(() => import('./components/Prism.jsx'))
 import MainPage from './pages/MainPage.jsx'
 import FashionPage from './pages/FashionPage.jsx'
 import DeployPage from './pages/DeployPage.jsx'
 import PlatePage from './pages/PlatePage.jsx'
 import FitnessPage from './pages/FitnessPage.jsx'
-import AboutPage from './pages/AboutPage.jsx'
-import PrivacyPage from './pages/PrivacyPage.jsx'
 import CardNav from './components/CardNav.jsx'
+
+const Prism = lazy(() => import('./components/Prism.jsx'))
+const AboutPage = lazy(() => import('./pages/AboutPage.jsx'))
+const PrivacyPage = lazy(() => import('./pages/PrivacyPage.jsx'))
 
 const TITLES = {
   '/': 'Prism — AI customer persona generator',
@@ -50,6 +51,7 @@ export default function App() {
           />
         </Suspense>
       </div>
+      <Suspense fallback={<div id="app"><CardNav /></div>}>
       <Routes>
         <Route path="/" element={<MainPage />} />
         <Route path="/fashion" element={<FashionPage />} />
@@ -68,6 +70,7 @@ export default function App() {
           </div>
         } />
       </Routes>
+      </Suspense>
     </HashRouter>
   )
 }

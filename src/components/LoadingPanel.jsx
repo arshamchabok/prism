@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 
 function buildGradient(hex) {
   const r = parseInt(hex.slice(1, 3), 16)
@@ -15,41 +15,33 @@ function buildGradient(hex) {
   return `conic-gradient(${darker}, ${hex}, ${lighter}, ${hex}, ${darker})`
 }
 
-const prefersReducedMotion =
-  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+const STAGES = [
+  [0, 'Refracting your audience…'],
+  [7, 'Separating three different buyers…'],
+  [15, 'Giving each one a voice…'],
+  [26, 'Finding where they would hear about you…'],
+  [40, 'Still writing. Detailed profiles take longer…'],
+]
 
-export default function LoadingPanel({ message = 'Refracting your audience…', accentColor = '#dc2626' }) {
-  const [progress, setProgress] = useState(0)
-  const intervalRef = useRef(null)
+export default function LoadingPanel({ accentColor = '#dc2626' }) {
+  const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
-    if (prefersReducedMotion) { setProgress(60); return }
-
-    const DURATION_MS = 8000
-    const TICK_MS = 80
-    const TARGET = 90
-    const increment = (TARGET / DURATION_MS) * TICK_MS
-
-    intervalRef.current = setInterval(() => {
-      setProgress(prev => {
-        const next = prev + increment
-        if (next >= TARGET) {
-          clearInterval(intervalRef.current)
-          return TARGET
-        }
-        return next
-      })
-    }, TICK_MS)
-
-    return () => clearInterval(intervalRef.current)
+    const started = performance.now()
+    const timer = setInterval(() => setElapsed((performance.now() - started) / 1000), 500)
+    return () => clearInterval(timer)
   }, [])
 
+  // The real duration is unknown, so the bar slows as it goes instead of
+  // racing to the end and stalling there.
+  const progress = 0.96 * (1 - Math.exp(-elapsed / 16))
+  const message = STAGES.findLast(([from]) => elapsed >= from)[1]
   const gradient = buildGradient(accentColor)
   const sideStyle = { background: gradient }
   const shadowStyle = { background: accentColor }
 
   return (
-    <section className="loading-section" role="status" aria-live="polite">
+    <section className="loading-section">
       <div className="pyramid-loader" aria-hidden="true">
         <div className="wrapper">
           <span className="side side1" style={sideStyle}></span>
@@ -60,18 +52,14 @@ export default function LoadingPanel({ message = 'Refracting your audience…', 
         </div>
       </div>
 
-      <div className="loading-text">{message}</div>
+      <div className="loading-text" role="status">{message}</div>
 
       <div className="loading-progress-wrap">
-        <div className="loading-progress-label">Generating your profiles. This can take up to 90 seconds.</div>
+        <div className="loading-progress-label">Usually around thirty seconds, up to ninety. <span aria-hidden="true">{Math.floor(elapsed)}s</span></div>
         <div className="loading-progress-track" aria-hidden="true">
           <div
             className="loading-progress-bar"
-            style={{
-              width: `${progress}%`,
-              background: accentColor,
-              transition: prefersReducedMotion ? 'none' : 'width 0.08s linear',
-            }}
+            style={{ transform: `scaleX(${progress})`, background: accentColor }}
           />
         </div>
       </div>

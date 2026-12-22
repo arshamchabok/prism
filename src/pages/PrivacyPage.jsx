@@ -1,12 +1,23 @@
 import { Link } from 'react-router-dom'
 import CardNav from '../components/CardNav.jsx'
 import Footer from '../components/Footer.jsx'
+import DocToc from '../components/DocToc.jsx'
 
 const GLANCE = [
   ['No account', 'Prism asks for no sign-in, no email, and no payment details.'],
   ['Nothing stored by Prism', 'Inputs and results live in page memory until you reset, navigate away, or reload.'],
   ['No trackers', 'No analytics, no advertising, no third-party scripts. Fonts and images ship with the site.'],
   ['Three processors', 'GitHub Pages serves the page, Cloudflare handles the request, Anthropic generates the profiles.'],
+]
+
+const CONTENTS = [
+  ['glance', 'At a glance'],
+  ['sent', 'What gets sent'],
+  ['images', 'Images and URLs'],
+  ['storage', 'Storage and retention'],
+  ['providers', 'Who processes it'],
+  ['limits', 'Rate limits and abuse'],
+  ['advice', 'Use non-sensitive examples'],
 ]
 
 export default function PrivacyPage() {
@@ -26,15 +37,7 @@ export default function PrivacyPage() {
         </header>
 
         <div className="doc-layout">
-          <nav className="doc-toc" aria-label="On this page">
-            <a href="#glance">At a glance</a>
-            <a href="#sent">What gets sent</a>
-            <a href="#images">Images and URLs</a>
-            <a href="#storage">Storage and retention</a>
-            <a href="#providers">Who processes it</a>
-            <a href="#limits">Rate limits and abuse</a>
-            <a href="#advice">Use non-sensitive examples</a>
-          </nav>
+          <DocToc items={CONTENTS} />
 
           <div className="doc-body">
             <section className="doc-section" id="glance">
@@ -52,8 +55,9 @@ export default function PrivacyPage() {
             <section className="doc-section" id="sent">
               <h2>What gets sent</h2>
               <p>
-                Nothing leaves your browser until you press Generate. At that point Prism sends your description, the
-                fitness goal if you picked one, and any attached image or URL to a Cloudflare Worker, which forwards
+                Your input does not leave your browser until you press Generate, or Generate again on a set of results.
+                At that point Prism sends your description, the fitness goal if you picked one, and any attached image
+                or URL to a Cloudflare Worker, which forwards
                 the request to Anthropic’s API. Only submit material you are comfortable sharing with those two
                 services.
               </p>
@@ -67,7 +71,7 @@ export default function PrivacyPage() {
             <section className="doc-section" id="images">
               <h2>Images and URLs</h2>
               <p>
-                Images are processed on your device before they are sent: Prism resizes them to a maximum edge of 1568
+                Images you upload, drop or paste are processed on your device before they are sent: Prism resizes them to a maximum edge of 1568
                 pixels and re-encodes the pixels, which removes embedded file metadata such as GPS coordinates. File
                 names are never sent. Anything visible in the picture is still visible to the model, so crop what you
                 would not want read.
@@ -83,7 +87,8 @@ export default function PrivacyPage() {
               <p>
                 Prism’s own code writes nothing to a database, a cookie, or browser storage, and does not log the
                 contents of your input or results. They stay in page memory until you reset the tool, leave it, or
-                reload. A PDF export is generated on your device and lives wherever you save it.
+                reload. A PDF export is generated on your device and lives wherever you save it. Text is put on your
+                clipboard only when you press a copy button, and Prism never reads your clipboard on its own.
               </p>
             </section>
 

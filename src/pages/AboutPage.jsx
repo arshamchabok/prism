@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import CardNav from '../components/CardNav.jsx'
 import Footer from '../components/Footer.jsx'
+import DocToc from '../components/DocToc.jsx'
 import { ALL_VERTICALS } from '../data/verticals.js'
 
 const STEPS = [
@@ -16,6 +17,16 @@ const PROFILE_FIELDS = [
   ['Pain points', 'The friction that sends them looking for an alternative.'],
   ['Discovery channels', 'The named places they would actually run into you.'],
   ['Messaging hook', 'The one sentence written to this person alone.'],
+]
+
+const QUESTIONS = ['Three interview questions', 'Open questions to put to a real person like this one, written to test whether the profile is wrong.']
+
+const CONTENTS = [
+  ['how', 'How it works'],
+  ['tools', 'The five tools'],
+  ['profile', 'What a profile contains'],
+  ['limits', 'What Prism is not'],
+  ['built', 'How it is built'],
 ]
 
 export default function AboutPage() {
@@ -36,13 +47,7 @@ export default function AboutPage() {
         </header>
 
         <div className="doc-layout">
-          <nav className="doc-toc" aria-label="On this page">
-            <a href="#how">How it works</a>
-            <a href="#tools">The five tools</a>
-            <a href="#profile">What a profile contains</a>
-            <a href="#limits">What Prism is not</a>
-            <a href="#built">How it is built</a>
-          </nav>
+          <DocToc items={CONTENTS} />
 
           <div className="doc-body">
             <section className="doc-section" id="how">
@@ -57,7 +62,7 @@ export default function AboutPage() {
               </div>
               <p>
                 Generation takes around thirty seconds. Nothing is saved: close the tab and the profiles are gone, so
-                export the PDF if you want to keep them.
+                copy them or export the PDF if you want to keep them.
               </p>
             </section>
 
@@ -68,11 +73,11 @@ export default function AboutPage() {
                 behind it — each one is written around how its industry actually buys.
               </p>
               <div className="tool-grid">
-                <div className="tool-entry" style={{ '--tool': '#fb7185' }}>
+                <Link className="tool-entry" to="/" style={{ '--tool': '#fb7185' }}>
                   <b>Prism</b>
                   <span>The general tool. Any product or service, three distinct buyer segments with different budgets and triggers.</span>
-                  <span className="tool-meta">You are here</span>
-                </div>
+                  <span className="tool-meta">Any product or service</span>
+                </Link>
                 {ALL_VERTICALS.map(tool => (
                   <Link className="tool-entry" key={tool.label} to={tool.route} style={{ '--tool': tool.accent }}>
                     <b>Prism {tool.label}</b>
@@ -92,11 +97,19 @@ export default function AboutPage() {
                     <span>{note}</span>
                   </div>
                 ))}
+                <div className="field-row field-row--wide">
+                  <b>{QUESTIONS[0]}</b>
+                  <span>{QUESTIONS[1]}</span>
+                </div>
               </div>
               <p>
                 Industry tools add their own fields: a style archetype and monthly budget in Fashion, buying role and
                 adoption blockers in Deploy, average spend and loyalty driver in Plate, experience level and the
                 obstacle that breaks the streak in Fitness.
+              </p>
+              <p>
+                Once the three are on screen you can compare them side by side, edit your description or generate again,
+                copy them as Markdown, or export a PDF. Nothing is copied to your clipboard until you press a copy button.
               </p>
             </section>
 

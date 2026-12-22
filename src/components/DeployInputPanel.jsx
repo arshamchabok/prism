@@ -1,16 +1,11 @@
 import { useState } from 'react'
 import { cleanUrl } from '../../shared/personas.js'
+import PromptField from './PromptField.jsx'
+import GenerateButton from './GenerateButton.jsx'
 
 export default function DeployInputPanel({ value, onChange, url, onUrlChange, onGenerate }) {
   const [showUrl, setShowUrl] = useState(false)
   const [urlError, setUrlError] = useState('')
-
-  const handleChange = (e) => {
-    const el = e.target
-    el.style.height = 'auto'
-    el.style.height = Math.min(el.scrollHeight, 200) + 'px'
-    onChange(el.value)
-  }
 
   const canGenerate = value.trim().length >= 5
 
@@ -29,13 +24,13 @@ export default function DeployInputPanel({ value, onChange, url, onUrlChange, on
   return (
     <section className="input-section">
       <div className="input-card">
-        <label className="input-label" htmlFor="software-description">Software description</label>
-        <textarea
+        <PromptField
           id="software-description"
+          label="Software description"
           value={value}
-          onChange={handleChange}
+          onChange={onChange}
+          onSubmit={handleSubmit}
           placeholder='Describe your software… e.g. "AI-powered sales intelligence platform helping enterprise SDRs identify and engage high-intent B2B accounts"'
-          maxLength={800}
         />
 
         {(showUrl || !!url) && (
@@ -54,12 +49,13 @@ export default function DeployInputPanel({ value, onChange, url, onUrlChange, on
               aria-describedby="url-help"
               value={url}
               onChange={e => { onUrlChange(e.target.value); setUrlError('') }}
+              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit() } }}
               placeholder="Paste your landing page or competitor URL (optional)"
               aria-label="Landing page or competitor URL"
             />
             {url && (
               <button
-                onClick={() => onUrlChange('')}
+                onClick={() => { onUrlChange(''); setUrlError('') }}
                 type="button"
                 className="upload-clear"
                 title="Clear URL"
@@ -81,19 +77,14 @@ export default function DeployInputPanel({ value, onChange, url, onUrlChange, on
             aria-label="Add landing page or competitor URL"
             aria-expanded={showUrl || !!url}
             title="Add landing page or competitor URL"
-            style={urlActive ? { color: '#a78bfa' } : {}}
+            style={urlActive ? { color: 'var(--beam)' } : undefined}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <circle cx="12" cy="12" r="10" />
               <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
             </svg>
           </button>
-          <button className="generate-btn" disabled={!canGenerate} onClick={handleSubmit}>
-            <svg width="15" height="15" viewBox="0 0 15 15" fill="none" aria-hidden="true">
-              <path d="M7.5 1L13 7.5L7.5 14M1 7.5H13" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            Generate Profiles
-          </button>
+          <GenerateButton disabled={!canGenerate} onClick={handleSubmit}>Generate Profiles</GenerateButton>
         </div>
       </div>
     </section>

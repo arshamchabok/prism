@@ -1,5 +1,6 @@
 import { MAX_TOKENS, PROMPTS } from './shared/prompts.js'
 import { IMAGE_LIMIT, parsePersonas } from './shared/personas.js'
+import { responseSchema } from './shared/schema.js'
 
 const MAX_BODY = 6 * 1024 * 1024
 const productionOrigin = 'https://arshamchabok.github.io'
@@ -12,13 +13,21 @@ const MODEL = 'claude-sonnet-5'
 // - thinking off: this is structured writing, not reasoning, and thinking
 //   tokens bill at output rates.
 // - effort medium: enough for a creative brief, less spend than the default.
-// - cache_control: repeated prompts inside the 5 minute window read at ~10%.
-// - per-tool max_tokens: a truncated response costs a full retry, so the cap
-//   sits above the observed ceiling and well under the old flat 5000.
+// - cache_control: a prompt read again inside 5 minutes bills at ~10%. Sonnet 5
+//   only caches prefixes of 1,024 tokens or more and silently ignores shorter
+//   ones, so this pays off only on prompts that reach that length.
+// - structured output: the reply is held to the persona schema, so a paid
+//   generation is not lost to a missing key or broken JSON.
+// - per-tool max_tokens: a truncated response is billed and then lost, so the cap
+//   leaves headroom while still bounding a runaway reply.
 const TUNING = {
   thinking: { type: 'disabled' },
   output_config: { effort: 'medium' },
 }
+
+// The browser gives up at 90 seconds; both attempts share this deadline.
+const UPSTREAM_TIMEOUT = 80000
+const RETRY_AFTER = 60
 
 async function readBody(request) {
   if (Number(request.headers.get('Content-Length')) > MAX_BODY) throw new RangeError()
@@ -46,6 +55,7 @@ export function validateRequest(body) {
   if (!Array.isArray(body.messages) || body.messages.length !== 1 || body.messages[0]?.role !== 'user') throw new Error()
   const validText = value => typeof value === 'string' && value.trim().length >= 5 && value.length <= 4000
   let content = body.messages[0].content
+  const hasImage = Array.isArray(content)
   if (typeof content === 'string') {
     if (!validText(content)) throw new Error()
   } else {
@@ -62,26 +72,59 @@ export function validateRequest(body) {
     model: MODEL,
     max_tokens: MAX_TOKENS[kind],
     ...TUNING,
+    output_config: { ...TUNING.output_config, format: { type: 'json_schema', schema: responseSchema(kind, hasImage) } },
     system: [{ type: 'text', text: PROMPTS[kind], cache_control: { type: 'ephemeral' } }],
     messages: [{ role: 'user', content }],
   }
-  return { kind, payload }
+  return { kind, hasImage, payload }
+}
+
+// Which optional field a 400 is about, if any. Anthropic gives every rejected
+// request the same error type, so the message is the only thing to go on. An
+// unrecognised message means no retry: resending a bad image, or a request from
+// an account without credit, only fails again.
+function rejectedTuning(message) {
+  if (/schema|grammar|output_config\.format|structured output/i.test(message)) return 'format'
+  if (/thinking|effort|output_config|cache_control/i.test(message)) return 'all'
+  return null
+}
+
+function withoutTuning(payload, rejected) {
+  const { thinking, output_config, ...plain } = payload
+  if (rejected === 'format') return { ...plain, thinking, output_config: { effort: output_config.effort } }
+  // Sonnet 5 thinks by default once the field is gone, and thinking counts
+  // against max_tokens, so leave it room.
+  return { ...plain, max_tokens: plain.max_tokens * 2, system: plain.system[0].text }
+}
+
+async function readError(response) {
+  try { return (await response.json())?.error ?? {} } catch { return {} }
 }
 
 // The tuning fields are optional by design: if the account or model rejects
-// one, the generation still completes on the plain request instead of failing.
+// one, the generation still completes without it. There is at most one retry,
+// and only after a 400, which is refused before any tokens are written.
 async function callAnthropic(payload, key) {
+  const signal = AbortSignal.timeout(UPSTREAM_TIMEOUT)
   const send = body => fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
-    signal: AbortSignal.timeout(80000),
+    signal,
     headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify(body),
   })
-  const response = await send(payload)
-  if (response.status !== 400) return response
-  await response.body?.cancel()
-  const { thinking, output_config, ...plain } = payload
-  return send({ ...plain, system: plain.system[0].text })
+  let response = await send(payload)
+  let error = response.ok ? null : await readError(response)
+  const rejected = response.status === 400 && rejectedTuning(String(error.message ?? ''))
+  if (rejected) {
+    response = await send(withoutTuning(payload, rejected))
+    error = response.ok ? null : await readError(response)
+  }
+  return { response, error }
+}
+
+function retryAfter(response) {
+  const seconds = Math.ceil(Number(response.headers.get('Retry-After')))
+  return String(seconds > 0 ? Math.min(seconds, 600) : RETRY_AFTER)
 }
 
 export default {
@@ -91,7 +134,7 @@ export default {
     const headers = {
       'Content-Type': 'application/json', 'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Vary': 'Origin',
-      ...(allowed.has(origin) ? { 'Access-Control-Allow-Origin': origin } : {}),
+      ...(allowed.has(origin) ? { 'Access-Control-Allow-Origin': origin, 'Access-Control-Expose-Headers': 'Retry-After' } : {}),
     }
     const json = (status, message, extra = {}) => new Response(JSON.stringify({ error: { message } }), { status, headers: { ...headers, ...extra } })
     if (new URL(request.url).pathname !== '/') return json(404, 'Not found.')
@@ -105,20 +148,25 @@ export default {
       const ip = request.headers.get('CF-Connecting-IP')
       if (!ip) return json(403, 'Request could not be verified.')
       const client = await env.PER_IP_LIMITER.limit({ key: ip })
-      if (!client.success) return json(429, 'Please wait before trying again.', { 'Retry-After': '60' })
+      if (!client.success) return json(429, 'Please wait before trying again.', { 'Retry-After': String(RETRY_AFTER) })
       const global = await env.GLOBAL_LIMITER.limit({ key: 'generation' })
-      if (!global.success) return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': '60' })
+      if (!global.success) return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': String(RETRY_AFTER) })
     } catch { return json(503, 'Generation is temporarily unavailable.') }
     let validated
     try { validated = validateRequest(await readBody(request)) }
     catch (error) { return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.') }
     try {
-      const response = await callAnthropic(validated.payload, env.ANTHROPIC_API_KEY)
+      const { response, error } = await callAnthropic(validated.payload, env.ANTHROPIC_API_KEY)
       if (!response.ok) {
-        await response.body?.cancel()
-        return json(response.status === 429 ? 429 : response.status === 400 ? 400 : 502, 'Generation is temporarily unavailable.')
+        // A spent monthly budget also arrives as a 429, but waiting will not clear it.
+        if (response.status === 429 && error.details?.error_code !== 'enforced_spend_limit_reached') return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': retryAfter(response) })
+        // Only an unusable image is the visitor's to fix.
+        if (response.status === 400 && validated.hasImage && /image/i.test(String(error.message ?? ''))) return json(400, 'This image could not be read.')
+        return json([429, 503, 529].includes(response.status) ? 503 : 502, 'Generation is temporarily unavailable.')
       }
-      const personas = parsePersonas(await response.json(), validated.kind)
+      const data = await response.json()
+      if (data?.stop_reason === 'refusal') return json(422, 'The AI declined to write profiles for this description.')
+      const personas = parsePersonas(data, validated.kind)
       return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(personas) }], stop_reason: 'end_turn' }), { headers })
     } catch (error) {
       return json(error.name === 'TimeoutError' ? 504 : 502, 'Generation could not finish. Please try again.')

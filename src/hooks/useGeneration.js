@@ -1,48 +1,67 @@
 import { useEffect, useRef, useState } from 'react'
 import { requestPersonas } from '../persona-client.js'
 
+const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' })
+
 export function useGeneration(kind) {
   const [view, setView] = useState('input')
   const [personas, setPersonas] = useState([])
   const [description, setDescription] = useState('')
   const [error, setError] = useState('')
-  const [sessionCount, setSessionCount] = useState(0)
+  const [retryAt, setRetryAt] = useState(0)
   const active = useRef(null)
+  // What produced the profiles on screen, so they can be run again.
+  const last = useRef(null)
   useEffect(() => () => { active.current?.abort(); active.current = null }, [])
 
-  const handleGenerate = async (input, extra) => {
+  // `from` is where a cancelled or failed run returns to: a failed re-run must
+  // never cost someone the profiles they already have.
+  const run = async (input, extra, from) => {
     if (active.current) return
     const controller = new AbortController()
     active.current = controller
-    setDescription(input || 'Uploaded image')
     setError('')
+    setRetryAt(0)
     setView('loading')
-    window.scrollTo({ top: 0, behavior: 'instant' })
+    toTop()
     try {
       const result = await requestPersonas(kind, input, extra, controller.signal)
       if (active.current !== controller) return
+      last.current = { input, extra }
+      setDescription(input || 'Uploaded image')
       setPersonas(result)
-      setSessionCount(count => count + 1)
       setView('results')
     } catch (err) {
       if (active.current !== controller || controller.signal.aborted) return
       setError(err.message)
-      setView('error')
+      if (err.retryAfter > 0) setRetryAt(Date.now() + err.retryAfter * 1000)
+      setView(from)
     } finally {
       if (active.current === controller) active.current = null
     }
   }
+  const origin = useRef('input')
+  const start = (input, extra, from) => { origin.current = from; return run(input, extra, from) }
+
+  const show = next => { setError(''); setRetryAt(0); setView(next); toTop() }
   const cancel = () => {
     active.current?.abort()
     active.current = null
-    setView('input')
-    setError('')
+    show(origin.current)
   }
   const reset = () => {
-    cancel()
+    active.current?.abort()
+    active.current = null
+    last.current = null
     setPersonas([])
     setDescription('')
-    window.scrollTo({ top: 0, behavior: 'instant' })
+    show('input')
   }
-  return { view, personas, description, error, sessionCount, handleGenerate, reset, cancel }
+  return {
+    view, personas, description, error, retryAt, cancel, reset,
+    handleGenerate: (input, extra) => start(input, extra, 'input'),
+    regenerate: () => { if (last.current) start(last.current.input, last.current.extra, 'results') },
+    edit: () => show('input'),
+    backToResults: () => show('results'),
+  }
 }

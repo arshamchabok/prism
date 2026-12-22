@@ -4,6 +4,10 @@ A React application for exploring fictional customer personas across general pro
 
 Every tool is one screen: the title sits high, the input panel sits low in the space beneath it, with example prompts under the panel and nothing below that. No scrolling on the way to generating, measured at 0px overflow on all five tools from 1920x1080 down to 1024x640. The panel draws no internal rules — the panel edge carries the focus state instead. The four industry tools live in the toolbar menu. On the results view, clicking a profile opens it full width at a larger reading size.
 
+Each profile ends with three interview questions written to test whether it is wrong. Results can be read as cards or compared side by side, copied as Markdown (one profile or all three), exported as a PDF, edited and re-run. A failed or cancelled re-run keeps the profiles already on screen. Ctrl/Cmd + Enter submits, and Fashion and Plate accept a pasted image.
+
+`src/data/profileFields.js` lists what each tool's profile shows; the cards, compare table and copied text all read from it. The PDF keeps its own labels in `src/utils/downloadPdf.js`. Menu photos in `public/assets/*.webp` are resized from the originals in `assets/`, and load with the menu's animation libraries only when the menu is used.
+
 ## Local development
 
 Use Node 22.12+ (Node 22 LTS is used in CI).
@@ -25,13 +29,13 @@ npm run worker:check
 npm audit
 ```
 
-Browser tests use installed Microsoft Edge on Windows and Playwright Chromium elsewhere. Install Chromium with `npx playwright install --with-deps chromium` on Linux. Tests mock AI responses; they cover all five generation flows, malformed output, errors, cancellation, image validation, sensitive URL removal, mobile layouts, keyboard navigation, WCAG 2.1 AA checks with axe on every view, and PDF downloads without sending test inputs to Anthropic. `npm run preview` serves the production build at `http://localhost:4173/prism/`.
+Browser tests use installed Microsoft Edge on Windows and Playwright Chromium elsewhere. Install Chromium with `npx playwright install --with-deps chromium` on Linux. Tests mock AI responses; they cover all five generation flows, malformed output, errors, cancellation, image validation, sensitive URL removal, mobile layouts, keyboard navigation, comparing, copying and re-running results, WCAG 2.1 AA checks with axe on every view, and PDF downloads without sending test inputs to Anthropic. `npm run preview` serves the production build at `http://localhost:4173/prism/`.
 
 ## Deployment
 
 Pushing `main` runs `.github/workflows/deploy.yml`. Unit tests, production build, and browser tests must pass before GitHub Pages publishes. The frontend uses the existing Worker endpoint unless `VITE_API_URL` is supplied during the build.
 
-**The API Worker is deployed separately, and this release changes the request format — deploy it whenever the frontend ships.** Log in with `npx wrangler login`, ensure the `ANTHROPIC_API_KEY` Worker secret is configured (`npx wrangler secret put ANTHROPIC_API_KEY`), then run:
+**The API Worker is deployed separately, and so deploy it whenever `worker.js` or `shared/` changes.** The frontend and Worker can ship in either order. Interview questions and the retry countdown appear once the Worker is deployed. Log in with `npx wrangler login`, ensure the `ANTHROPIC_API_KEY` Worker secret is configured (`npx wrangler secret put ANTHROPIC_API_KEY`), then run:
 
 ```sh
 npm run worker:check
@@ -44,14 +48,15 @@ npm run worker:deploy
 
 The browser sends `{ "tool": "main" | "fashion" | "deploy" | "plate" | "fitness", "messages": [one user message] }` and nothing else. The Worker owns the model, the system prompt, the token ceiling and every tuning flag, so none of them can be set from a browser. Any other key is rejected before a request reaches Anthropic.
 
-Generation cost is controlled in four places:
+Generation cost is controlled in five places:
 
 - **Model.** `claude-sonnet-5`, the current generation of the tier this app already used, at $2/$10 per million tokens against $3/$15 for `claude-sonnet-4-5`.
 - **Thinking off.** This is structured writing, not reasoning, and thinking tokens bill at output rates. Sonnet 5 runs adaptive thinking when the field is omitted, so leaving it out would have raised the bill for no gain.
-- **Prompts.** The five prompts share one core block covering the output contract, distinctness, the specificity test, voice and safety; each tool block carries only its schema, its archetypes and its industry calibration. The industry prompts are 33–58% smaller than the previous ones and more directive.
-- **Per-tool `max_tokens`.** Between 2,600 and 3,600 instead of a flat 5,000, set above the observed ceiling — truncated output costs a full retry, which is more expensive than the headroom.
+- **Prompts.** The five prompts share one core block covering the output contract, distinctness, the specificity test, voice, interview questions and safety; each tool block carries only its keys, its archetypes and its industry calibration.
+- **Per-tool `max_tokens`.** Between 3,400 and 4,400. Only tokens actually written are billed, while a truncated reply is billed and lost, so the caps leave headroom.
+- **Structured outputs.** Replies are held to a JSON schema built from the validator's own field lists (`shared/schema.js`), so a paid generation is less likely to be lost to a missing key or broken JSON. The schema cannot express "exactly three", so the prompt and validator enforce counts.
 
-The system prompt carries a `cache_control` breakpoint, so repeat generations of the same tool inside the five-minute window read the prompt at cache rates. If the account or model rejects the optional tuning fields, the Worker retries the same generation once without them rather than failing.
+The system prompt carries a `cache_control` breakpoint. Sonnet 5 only caches prefixes of at least 1,024 tokens and silently ignores shorter ones, so shorter tool prompts are billed at the full input rate. If Anthropic rejects an optional tuning field, the Worker retries once without it; no other failure is retried.
 
 These limits are cost *shaping*, not a cap. Set a spend limit in the Anthropic console as well.
 

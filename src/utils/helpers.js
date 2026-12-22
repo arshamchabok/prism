@@ -8,9 +8,9 @@ export function esc(str) {
 }
 
 export function getInitials(name) {
-  return name.split(' ').slice(0, 2).map(w => w[0]).join('').toUpperCase();
+  return name.trim().split(/\s+/).slice(0, 2).map(w => [...w][0]).join('').toUpperCase();
 }
 
 export function truncate(str, max = 60) {
-  return str.length > max ? str.slice(0, max - 3) + '…' : str;
+  return str.length > max ? str.slice(0, max - 1).trimEnd() + '…' : str;
 }

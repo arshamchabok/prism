@@ -23,3 +23,31 @@ test('removes query tokens and fragments and rejects credential-bearing URLs', (
   for (const url of ['javascript:alert(1)', 'https://user:password@example.com', 'not a url', 'file:///private']) assert.throws(() => cleanUrl(url))
   assert.equal(cleanUrl(''), '')
 })
+
+test('keeps valid interview questions and tolerates missing or malformed ones', () => {
+  for (const kind of ['main', 'fashion', 'deploy', 'plate', 'fitness']) assert.equal(validatePersonas(personas(kind), kind)[0].interviewQuestions.length, 3)
+  for (const value of [undefined, null, 'one string', [], ['only', 'two'], ['a', '', 'c'], [{}, {}, {}]]) {
+    const data = personas('main').map(persona => ({ ...persona, interviewQuestions: value }))
+    assert.equal('interviewQuestions' in validatePersonas(data, 'main')[0], false)
+  }
+})
+
+test('repairs harmless deviations and drops unknown keys', () => {
+  const data = personas('deploy')
+  data[0].buyingRole = 'economic buyer'
+  data[0].goals = [' one ', 'two', 'three', 'four']
+  data[0].extra = '<script>'
+  const [first] = validatePersonas(data, 'deploy')
+  assert.equal(first.buyingRole, 'Economic Buyer')
+  assert.deepEqual(first.goals, ['one', 'two', 'three'])
+  assert.equal(first.extra, undefined)
+  data[0].goals = ['one', 'two']
+  assert.throws(() => validatePersonas(data, 'deploy'))
+})
+
+test('reads wrapped and bare replies and reports a refusal', () => {
+  const wrapped = { content: [{ type: 'text', text: JSON.stringify({ personas: personas('main') }) }], stop_reason: 'end_turn' }
+  assert.equal(parsePersonas(wrapped, 'main').length, 3)
+  for (const text of ['{}', 'null', '"text"', '']) assert.throws(() => parsePersonas({ content: [{ type: 'text', text }] }, 'main'), /AI returned/)
+  assert.throws(() => parsePersonas({ content: [], stop_reason: 'refusal' }, 'main'), /declined/)
+})

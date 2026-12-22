@@ -20,6 +20,8 @@ const Prism = ({
   timeScale = 0.5
 }) => {
   const containerRef = useRef(null);
+  // Bumped when a lost WebGL context comes back, to rebuild everything on it.
+  const [contextEpoch, setContextEpoch] = useState(0);
   const [reducedMotion, setReducedMotion] = useState(() => window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(() => {
     const media = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -240,7 +242,13 @@ const Prism = ({
       offsetPxBuf[0] = offX * dpr;
       offsetPxBuf[1] = offY * dpr;
       program.uniforms.uPxScale.value = 1 / ((gl.drawingBufferHeight || 1) * 0.1 * SCALE);
+      // Resizing clears the canvas; repaint now rather than on the next capped frame.
+      if (lastDraw > -Infinity && !gl.isContextLost()) renderer.render({ scene: mesh });
     };
+    // The drift is slow enough that 30fps looks the same at half the GPU work.
+    // Hover easing is stepped per frame, so it keeps the display's rate.
+    const FRAME_MS = animationType === 'hover' ? 0 : 1000 / 30 - 2;
+    let lastDraw = -Infinity;
     const ro = new ResizeObserver(resize);
     ro.observe(container);
     resize();
@@ -268,7 +276,7 @@ const Prism = ({
     const NOISE_IS_ZERO = NOISE < 1e-6;
     let raf = 0;
     const t0 = performance.now();
-    const startRAF = () => { if (raf) return; raf = requestAnimationFrame(render); };
+    const startRAF = () => { if (raf || gl.isContextLost()) return; raf = requestAnimationFrame(render); };
     const stopRAF = () => { if (!raf) return; cancelAnimationFrame(raf); raf = 0; };
 
     const rnd = () => Math.random();
@@ -311,6 +319,8 @@ const Prism = ({
     }
 
     const render = t => {
+      if (t - lastDraw < FRAME_MS) { raf = requestAnimationFrame(render); return; }
+      lastDraw = t;
       const time = (t - t0) * 0.001;
       program.uniforms.iTime.value = time;
 
@@ -358,6 +368,11 @@ const Prism = ({
 
     const visibilityChange = () => { if (document.hidden) stopRAF(); else startRAF(); };
     document.addEventListener('visibilitychange', visibilityChange);
+    // preventDefault is what allows the browser to restore the context.
+    const contextLost = e => { e.preventDefault(); stopRAF(); };
+    const contextRestored = () => setContextEpoch(epoch => epoch + 1);
+    gl.canvas.addEventListener('webglcontextlost', contextLost);
+    gl.canvas.addEventListener('webglcontextrestored', contextRestored);
     if (suspendWhenOffscreen) {
       const io = new IntersectionObserver(entries => {
         const vis = entries.some(e => e.isIntersecting);
@@ -373,6 +388,8 @@ const Prism = ({
     return () => {
       stopRAF();
       document.removeEventListener('visibilitychange', visibilityChange);
+      gl.canvas.removeEventListener('webglcontextlost', contextLost);
+      gl.canvas.removeEventListener('webglcontextrestored', contextRestored);
       ro.disconnect();
       if (animationType === 'hover') {
         if (onPointerMove) window.removeEventListener('pointermove', onPointerMove);
@@ -393,7 +410,7 @@ const Prism = ({
     height, baseWidth, animationType, glow, noise,
     offset?.x, offset?.y, scale, transparent, hueShift,
     colorFrequency, timeScale, hoverStrength, inertia, bloom,
-    suspendWhenOffscreen, reducedMotion
+    suspendWhenOffscreen, reducedMotion, contextEpoch
   ]);
 
   return <div className="prism-container" ref={containerRef} />;

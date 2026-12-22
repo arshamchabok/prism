@@ -2,7 +2,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import worker from '../worker.js'
 import { MAX_TOKENS, PROMPTS } from '../shared/prompts.js'
-import { apiResponse } from './fixtures.js'
+import { validatePersonas } from '../shared/personas.js'
+import { responseSchema } from '../shared/schema.js'
+import { apiResponse, personas } from './fixtures.js'
 
 const origin = 'https://arshamchabok.github.io'
 const payload = kind => ({ tool: kind, messages: [{ role: 'user', content: 'A service for busy families' }] })
@@ -72,18 +74,96 @@ test('validates all five persona schemas and strips provider headers and private
   }
 })
 
-test('retries once without optional tuning fields when the provider rejects them', async t => {
-  const bodies = []
+const rejection = (message, status = 400, extra = {}, headers = {}) => Response.json({ type: 'error', error: { type: 'invalid_request_error', message, ...extra } }, { status, headers })
+
+test('retries once without the optional field the provider rejected', async t => {
+  const cases = [
+    ['output_config.effort: not supported on this model', sent => {
+      assert.equal(sent.thinking, undefined)
+      assert.equal(sent.output_config, undefined)
+      assert.equal(sent.system, PROMPTS.main)
+      assert.ok(sent.max_tokens > MAX_TOKENS.main, 'thinking comes back on, so it needs room')
+    }],
+    ['Schema is too complex for compilation.', sent => {
+      assert.deepEqual(sent.output_config, { effort: 'medium' })
+      assert.equal(sent.thinking.type, 'disabled')
+      assert.equal(sent.max_tokens, MAX_TOKENS.main)
+    }],
+  ]
+  for (const [message, check] of cases) {
+    const bodies = []
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => {
+      bodies.push(JSON.parse(init.body))
+      return bodies.length === 1 ? rejection(message) : Response.json(apiResponse('main'))
+    })
+    assert.equal((await worker.fetch(request(), env())).status, 200)
+    assert.equal(bodies.length, 2)
+    check(bodies[1])
+    fetch.mock.restore()
+  }
+})
+
+test('never sends a second request for any other failure, or a third for a repeated one', async t => {
+  const cases = [
+    [() => rejection('Your credit balance is too low to access the Anthropic API.'), 1, 502],
+    [() => rejection('messages: something else is wrong'), 1, 502],
+    [() => new Response('<html>not json</html>', { status: 400 }), 1, 502],
+    [() => rejection('Overloaded', 529), 1, 503],
+    [() => rejection('effort is mentioned here', 500), 1, 502],
+    [() => rejection('output_config.effort: not supported'), 2, 502],
+    [() => Response.json({ content: [{ type: 'text', text: 'not json' }], stop_reason: 'end_turn' }), 1, 502],
+    [() => Response.json({ ...apiResponse('main'), stop_reason: 'max_tokens' }), 1, 502],
+    [() => Response.json({ content: [], stop_reason: 'refusal' }), 1, 422],
+  ]
+  for (const [upstream, calls, status] of cases) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => upstream())
+    const response = await worker.fetch(request(), env())
+    assert.equal(response.status, status)
+    assert.equal(fetch.mock.callCount(), calls)
+    assert.doesNotMatch(await response.text(), /credit|effort|html/)
+    fetch.mock.restore()
+  }
+})
+
+test('passes on a usable wait time and lets the browser read it', async t => {
+  const cases = [[{ 'Retry-After': '12' }, '12'], [{ 'Retry-After': '99999' }, '600'], [{ 'Retry-After': 'soon' }, '60'], [{}, '60']]
+  for (const [headers, expected] of cases) {
+    const fetch = t.mock.method(globalThis, 'fetch', async () => rejection('Rate limited', 429, {}, headers))
+    const response = await worker.fetch(request(), env())
+    assert.equal(response.status, 429)
+    assert.equal(response.headers.get('Retry-After'), expected)
+    assert.equal(response.headers.get('Access-Control-Expose-Headers'), 'Retry-After')
+    fetch.mock.restore()
+  }
+  t.mock.method(globalThis, 'fetch', async () => rejection('Spend limit', 429, { details: { error_code: 'enforced_spend_limit_reached' } }))
+  const spent = await worker.fetch(request(), env())
+  assert.equal(spent.status, 503)
+  assert.equal(spent.headers.get('Retry-After'), null)
+})
+
+test('schema stays within what structured outputs accept and matches the validator', async t => {
+  const kinds = Object.keys(PROMPTS)
+  for (const kind of kinds) {
+    const schema = responseSchema(kind)
+    const walk = node => {
+      if (node.type === 'object') { assert.equal(node.additionalProperties, false); Object.values(node.properties).forEach(walk) }
+      if (node.type === 'array') { assert.ok(node.minItems <= 1); assert.equal(node.maxItems, undefined); walk(node.items) }
+    }
+    walk(schema)
+    const persona = schema.properties.personas.items
+    // Whatever the validator keeps, the schema must allow, or it could never arrive.
+    for (const key of Object.keys(validatePersonas(personas(kind), kind)[0])) assert.ok(persona.required.includes(key), `${kind}.${key}`)
+    for (const key of persona.required) assert.ok(PROMPTS[kind].includes(key), `${kind} prompt names ${key}`)
+  }
+  assert.ok(responseSchema('plate', true).properties.personas.items.required.includes('imageReaction'))
+  assert.equal(responseSchema('plate').properties.personas.items.properties.imageReaction, undefined)
+  assert.ok(!responseSchema('deploy').properties.personas.items.required.includes('urlReaction'))
   t.mock.method(globalThis, 'fetch', async (url, init) => {
-    bodies.push(JSON.parse(init.body))
-    return bodies.length === 1 ? new Response('unsupported parameter', { status: 400 }) : Response.json(apiResponse('main'))
+    assert.equal(JSON.parse(init.body).output_config.format.type, 'json_schema')
+    return Response.json({ content: [{ type: 'text', text: JSON.stringify({ personas: personas('main') }) }], stop_reason: 'end_turn' })
   })
-  const response = await worker.fetch(request(), env())
-  assert.equal(response.status, 200)
-  assert.equal(bodies.length, 2)
-  assert.equal(bodies[1].thinking, undefined)
-  assert.equal(bodies[1].output_config, undefined)
-  assert.equal(bodies[1].system, PROMPTS.main)
+  const data = await (await worker.fetch(request(), env())).json()
+  assert.ok(Array.isArray(JSON.parse(data.content[0].text)), 'the deployed frontend expects a bare array')
 })
 
 test('returns controlled errors for upstream rejection, timeout, and malformed results', async t => {
@@ -103,6 +183,8 @@ test('checks image signatures, formats, sizes, and allowed tools', async t => {
   body.messages[0].content[0].source.data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aM1sAAAAASUVORK5CYII='
   t.mock.method(globalThis, 'fetch', async () => Response.json(apiResponse('fashion')))
   assert.equal((await worker.fetch(request(body), env())).status, 200)
+  t.mock.method(globalThis, 'fetch', async () => rejection('messages.0.content.0.image: Could not process image'))
+  assert.equal((await worker.fetch(request(body), env())).status, 400)
   body.tool = 'main'
   assert.equal((await worker.fetch(request(body), env())).status, 400)
 })

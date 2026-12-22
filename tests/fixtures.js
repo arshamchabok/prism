@@ -8,6 +8,7 @@ export function personas(kind) {
     painPoints: ['Unclear pricing', 'Too many manual steps', 'Limited time to compare options'],
     discoveryChannels: ['Recommendations from colleagues', 'Industry newsletters', 'Local search results'],
     messagingHook: 'A dependable service that makes your busiest days easier, with clear pricing and a simple start.',
+    interviewQuestions: ['Walk me through the last time you looked for a service like this. What set it off?', 'What did you last pay for something similar, and who had to agree to it?', 'How did you find the one you use now, and what did you rule out?'],
     styleArchetype: 'Minimalist', monthlyBudget: '$200–$400/month', shoppingBehavior: ['Shops online', 'Plans purchases', 'Chooses durable premium basics'],
     buyingRole: ['Economic Buyer', 'Champion', 'End User'][index], companySize: '160–600 employees, Series C software business', technicalLevel: 'Business-savvy', roleInBuyingDecision: 'Approves vendor spend after finance and security reviews.',
     adoptionBlockers: ['Security review', 'Integration gap', 'Budget cycle'], churnRisks: ['Low adoption', 'Rising prices', 'Changing needs'],

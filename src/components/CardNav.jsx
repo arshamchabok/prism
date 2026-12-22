@@ -1,23 +1,23 @@
-import { useEffect, useRef, useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
-import FlowingMenu from './FlowingMenu.jsx'
-import TiltedCard from './TiltedCard.jsx'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { Link, NavLink, useLocation } from 'react-router-dom'
 import { ALL_VERTICALS } from '../data/verticals.js'
 import './CardNav.css'
 
+// The menu brings its animation libraries and photos with it, so none of that
+// is fetched until someone reaches for the button.
+const loadMenu = () => import('./ToolMenu.jsx')
+const ToolMenu = lazy(loadMenu)
+
 export default function CardNav() {
   const [open, setOpen] = useState(false)
-  const [selected, setSelected] = useState(0)
   const toggle = useRef(null)
   const nav = useRef(null)
   const location = useLocation()
-  const navigate = useNavigate()
 
   // The current tool is never offered as a destination.
   const tools = ALL_VERTICALS.filter(tool => tool.route !== location.pathname)
-  const preview = tools[Math.min(selected, tools.length - 1)]
 
-  useEffect(() => { setOpen(false); setSelected(0) }, [location.pathname])
+  useEffect(() => { setOpen(false) }, [location.pathname])
 
   useEffect(() => {
     if (!open) return
@@ -54,6 +54,8 @@ export default function CardNav() {
         <button
           ref={toggle}
           className="cardnav-toggle"
+          onPointerEnter={() => { loadMenu().catch(() => {}) }}
+          onFocus={() => { loadMenu().catch(() => {}) }}
           onClick={() => setOpen(value => !value)}
           aria-label={open ? 'Close menu' : 'Open menu'}
           aria-expanded={open}
@@ -76,26 +78,21 @@ export default function CardNav() {
         </Link>
 
         <div className="cardnav-right">
-          <Link to="/about" className="cardnav-nav-link">About</Link>
-          <Link to="/privacy" className="cardnav-nav-link">Privacy</Link>
+          <NavLink to="/about" className="cardnav-nav-link">About</NavLink>
+          <NavLink to="/privacy" className="cardnav-nav-link">Privacy</NavLink>
         </div>
       </div>
 
       <div className="cardnav-panel" id="cardnav-panel" hidden={!open}>
-        <div className="cardnav-panel-inner">
-          <div className="cardnav-menu">
-            <FlowingMenu items={tools} selected={selected} onSelect={setSelected} />
-          </div>
-          {preview && (
-            <div className="cardnav-preview">
-              <TiltedCard key={preview.label} {...preview} imageUrl={preview.cardImageUrl} onLaunch={() => navigate(preview.route)} />
-            </div>
-          )}
-        </div>
+        {open && (
+          <Suspense fallback={<div className="cardnav-panel-inner" />}>
+            <ToolMenu tools={tools} />
+          </Suspense>
+        )}
         <div className="cardnav-mobile-links">
           <Link to="/">Home</Link>
-          <Link to="/about">About</Link>
-          <Link to="/privacy">Privacy</Link>
+          <NavLink to="/about">About</NavLink>
+          <NavLink to="/privacy">Privacy</NavLink>
         </div>
       </div>
     </nav>
