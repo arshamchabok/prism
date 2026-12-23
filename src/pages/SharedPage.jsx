@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import CardNav from '../components/CardNav.jsx'
 import Footer from '../components/Footer.jsx'
 import ResultsView from '../components/ResultsView.jsx'
 import { decodeShare } from '../utils/shareLink.js'
@@ -26,7 +25,6 @@ export default function SharedPage() {
 
   return (
     <div id="app" className={`page-${shared?.kind || 'main'}`}>
-      <CardNav />
       <main id="main-content">
         {shared && (
           <ResultsView

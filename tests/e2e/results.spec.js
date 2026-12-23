@@ -76,15 +76,16 @@ test('cancelling a re-run returns to the existing profiles', async ({ page }) =>
   await expect(page.locator('.persona-card')).toHaveCount(3)
 })
 
-test('menu photos and libraries are not downloaded until the menu is used', async ({ page }) => {
+test('menu photos are not downloaded until the menu is used', async ({ page }) => {
   const requests = []
+  await page.setViewportSize({ width: 390, height: 844 })
   page.on('request', request => requests.push(request.url()))
   await page.goto('./')
   await expect(page.getByRole('textbox')).toBeVisible()
   await page.waitForLoadState('networkidle')
-  expect(requests.filter(url => /ToolMenu|\.webp|\.jpg/.test(url))).toEqual([])
+  expect(requests.filter(url => /\.webp|\.jpg/.test(url))).toEqual([])
   await page.getByRole('button', { name: 'Open menu' }).click()
-  await expect(page.getByRole('link', { name: 'Go to Prism Fashion' })).toBeVisible()
+  await expect(page.locator('#nav-sheet').getByRole('link', { name: /Fashion/ })).toBeVisible()
   await expect.poll(() => requests.some(url => url.endsWith('.webp'))).toBe(true)
   expect(await axe(page)).toEqual([])
 })

@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import CardNav from '../components/CardNav.jsx'
 import Footer from '../components/Footer.jsx'
 import DocToc from '../components/DocToc.jsx'
 
@@ -26,7 +25,6 @@ const CONTENTS = [
 export default function PrivacyPage() {
   return (
     <div id="app" className="page-fashion">
-      <CardNav />
       <main id="main-content" className="doc">
         <Link to="/" className="doc-back">← Back to Prism</Link>
 

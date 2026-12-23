@@ -1,5 +1,4 @@
 import { Link } from 'react-router-dom'
-import CardNav from '../components/CardNav.jsx'
 import Footer from '../components/Footer.jsx'
 import DocToc from '../components/DocToc.jsx'
 import { ALL_VERTICALS } from '../data/verticals.js'
@@ -32,7 +31,6 @@ const CONTENTS = [
 export default function AboutPage() {
   return (
     <div id="app" className="page-deploy">
-      <CardNav />
       <main id="main-content" className="doc">
         <Link to="/" className="doc-back">← Back to Prism</Link>
 
@@ -156,7 +154,6 @@ export default function AboutPage() {
                 <li>Cloudflare Workers</li>
                 <li>Claude API</li>
                 <li>WebGL background (OGL)</li>
-                <li>GSAP + Motion</li>
                 <li>Playwright + axe</li>
               </ul>
               <p>

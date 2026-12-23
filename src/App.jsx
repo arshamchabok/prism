@@ -55,7 +55,8 @@ export default function App() {
           />
         </Suspense>
       </div>
-      <Suspense fallback={<div id="app"><CardNav /></div>}>
+      <CardNav />
+      <Suspense fallback={<div id="app" />}>
       <Routes>
         <Route path="/" element={<MainPage />} />
         <Route path="/fashion" element={<FashionPage />} />
@@ -67,7 +68,6 @@ export default function App() {
         <Route path="/s/:data" element={<SharedPage />} />
         <Route path="*" element={
           <div id="app">
-            <CardNav />
             <main id="main-content" className="about-section">
               <h1 className="doc-title">Page not found</h1>
               <p className="doc-lead">That route does not exist. <Link to="/">Return to Prism</Link> and start from the beginning.</p>

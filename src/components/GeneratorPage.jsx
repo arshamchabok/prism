@@ -1,5 +1,4 @@
 import { useState } from 'react'
-import CardNav from './CardNav.jsx'
 import InputPanel from './InputPanel.jsx'
 import FashionInputPanel from './FashionInputPanel.jsx'
 import DeployInputPanel from './DeployInputPanel.jsx'
@@ -76,7 +75,6 @@ export default function GeneratorPage({ kind, examples }) {
 
   return (
     <div id="app" className={`page-${kind}`}>
-      <CardNav />
       <main id="main-content">
         {view === 'input' && (
           <section className="stage" aria-labelledby="generator-title">
