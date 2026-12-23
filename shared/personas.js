@@ -53,6 +53,14 @@ export function validatePersona(persona, kind) {
   return result
 }
 
+// The first glimpse of a profile, sent while the rest is still being written.
+// Null until there is something to show under both headings.
+export function sketchOf(name, jobTitle) {
+  const clean = (value, limit) => typeof value === 'string' ? Array.from(value.replace(/[\p{Cc}\s]+/gu, ' ').trim()).slice(0, limit).join('') : ''
+  const sketch = { name: clean(name, 80), jobTitle: clean(jobTitle, 120) }
+  return sketch.name && sketch.jobTitle ? sketch : null
+}
+
 export function validatePersonas(value, kind) {
   if (!Object.hasOwn(FIELDS, kind) || !Array.isArray(value) || value.length !== 3) throw new Error('The AI returned incomplete profiles. Please try again.')
   return value.map(persona => validatePersona(persona, kind))
@@ -62,6 +70,7 @@ export function validatePersonas(value, kind) {
 export function parseReply(data) {
   if (data?.stop_reason === 'max_tokens') throw new Error('The AI response was cut short. Please try again.')
   if (data?.stop_reason === 'refusal') throw new Error('The AI declined to write profiles for this description. Please reword it and try again.')
+  if (data?.stop_reason === 'schema_enforcement_failed') throw new Error('The AI returned incomplete profiles. Please try again.')
   const raw = Array.isArray(data?.content) ? data.content.filter(block => block.type === 'text').map(block => block.text).join('\n') : ''
   try { return JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) }
   catch { throw new Error('The AI returned unreadable profiles. Please try again.') }

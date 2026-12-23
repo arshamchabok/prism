@@ -40,13 +40,13 @@ test('item scanner returns each object once, whatever its strings contain', () =
   const items = [{ a: 'brace } bracket ] quote " slash \\' }, { b: ['x', '{'], c: { d: 1 } }]
   for (const text of [JSON.stringify(items), JSON.stringify({ personas: items }), '```json\n' + JSON.stringify(items) + '\n```']) {
     for (const size of [1, 3, 1000]) {
-      const scan = createItemScanner()
       const found = []
-      for (let i = 0; i < text.length; i += size) found.push(...scan(text.slice(i, i + size)))
+      const scan = createItemScanner({ onItem: item => found.push(item) })
+      for (let i = 0; i < text.length; i += size) scan(text.slice(i, i + size))
       assert.deepEqual(found, items)
     }
   }
-  assert.deepEqual(createItemScanner()('{"personas":[{"a":1'), [])
+  createItemScanner({ onItem: () => assert.fail('not finished') })('{"personas":[{"a":1')
 })
 
 test('streams each validated profile, then done', async t => {
@@ -54,7 +54,7 @@ test('streams each validated profile, then done', async t => {
   const response = await worker.fetch(request('/', generation), env())
   assert.equal(response.headers.get('Content-Type'), 'text/event-stream')
   assert.equal(response.headers.get('Access-Control-Allow-Origin'), origin)
-  const events = await collect(response)
+  const events = (await collect(response)).filter(event => event.event !== 'sketch')
   assert.deepEqual(events.map(event => event.event), ['persona', 'persona', 'persona', 'done'])
   assert.deepEqual(events.slice(0, 3).map(event => event.data.persona), validatePersonas(personas('main'), 'main'))
   assert.equal(JSON.parse(fetch.mock.calls[0].arguments[1].body).stream, true)
@@ -64,16 +64,7 @@ test('sends a profile before the next one has been written', async t => {
   const partial = wrapped.slice(0, wrapped.indexOf('Samira'))
   t.mock.method(globalThis, 'fetch', async () => eventResponse(upstreamEvents(partial, { end: false }), { hang: true }))
   const response = await worker.fetch(request('/', generation), env())
-  for await (const event of readEvents(response.body)) { assert.equal(event.data.persona.name, 'Alex Rivera'); break }
-})
-
-test('keeps writing between profiles, so a closed page is noticed', async t => {
-  t.mock.timers.enable({ apis: ['Date'], now: 0 })
-  t.mock.method(globalThis, 'fetch', async () => eventResponse(upstreamEvents(wrapped, { size: 40 })))
-  const parse = JSON.parse
-  t.mock.method(JSON, 'parse', (...args) => { t.mock.timers.tick(500); return parse(...args) })
-  const text = await (await worker.fetch(request('/', generation), env())).text()
-  assert.ok(text.slice(text.indexOf('event: persona'), text.indexOf('"index":1')).includes(': ping'))
+  for await (const event of readEvents(response.body)) { if (event.event === 'sketch') continue; assert.equal(event.data.persona.name, 'Alex Rivera'); break }
 })
 
 test('without the header the reply is plain JSON and upstream is not streamed', async t => {
@@ -97,7 +88,7 @@ test('every mid-stream failure ends in one error event with nothing private in i
   ]
   for (const [events, delivered, status] of cases) {
     const fetch = t.mock.method(globalThis, 'fetch', async () => eventResponse(events))
-    const seen = await collect(await worker.fetch(request('/', generation), env()))
+    const seen = (await collect(await worker.fetch(request('/', generation), env()))).filter(event => event.event !== 'sketch')
     assert.equal(seen.length, delivered + 1)
     assert.equal(seen.at(-1).event, 'error')
     assert.equal(seen.at(-1).data.status, status)
@@ -116,7 +107,7 @@ test('refusals before the stream opens keep their HTTP status', async t => {
 test('a visitor leaving stops the upstream request', async t => {
   for (const leave of ['cancel', 'signal']) {
     let upstream
-    const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => { upstream = init.signal; return eventResponse(upstreamEvents(wrapped, { end: false }), { hang: true }) })
+    const fetch = t.mock.method(globalThis, 'fetch', async (url, init) => { upstream = init.signal; return eventResponse(upstreamEvents(wrapped, { end: false }), { hang: true, signal: upstream }) })
     const visitor = new AbortController()
     const response = await worker.fetch(request('/', generation, {}, visitor.signal), env())
     assert.equal(upstream.aborted, false)

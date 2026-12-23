@@ -9,7 +9,6 @@ import ErrorNotice from './ErrorNotice.jsx'
 import ResultsView from './ResultsView.jsx'
 import LoadingPanel from './LoadingPanel.jsx'
 import Footer from './Footer.jsx'
-import { SAMPLES } from '../data/samples.js'
 import { useGeneration } from '../hooks/useGeneration.js'
 
 const settings = {
@@ -52,17 +51,28 @@ const settings = {
 
 export default function GeneratorPage({ kind, examples }) {
   const {
-    view, personas, description, error, retryAt, arriving, isSample,
+    view, personas, description, error, retryAt, arriving, sketches, running, runId, resultId, isSample,
     handleGenerate, regenerate, edit, backToResults, reset, cancel, showSample,
   } = useGeneration(kind)
   const [input, setInput] = useState('')
   const [extra, setExtra] = useState(null)
   const config = settings[kind]
   const { Panel } = config
-  const streaming = view === 'loading' && arriving.length > 0
+  const streaming = view === 'loading' && (arriving.length > 0 || sketches.length > 0)
+  // Finished profiles stay mounted while hidden, so a detour through the
+  // description or a failed re-run does not lose the conversations with them.
+  const sets = [
+    ...(personas.length > 0 ? [{ id: resultId, pending: false, hidden: view !== 'results' }] : []),
+    ...(streaming ? [{ id: runId, pending: true, hidden: false }] : []),
+  ]
 
   const newProduct = () => { reset(); setInput(''); setExtra(null) }
-  const openSample = () => { setInput(SAMPLES[kind].description); setExtra(null); showSample(SAMPLES[kind]) }
+  const openSample = async () => {
+    const { SAMPLES } = await import('../data/samples.js')
+    setInput(SAMPLES[kind].description)
+    setExtra(null)
+    showSample(SAMPLES[kind])
+  }
 
   return (
     <div id="app" className={`page-${kind}`}>
@@ -91,7 +101,7 @@ export default function GeneratorPage({ kind, examples }) {
                 {personas.length > 0
                   ? <button type="button" className="example-pill" onClick={backToResults}>← Back to your profiles</button>
                   : <>
-                    <button type="button" className="example-pill sample-pill" onClick={openSample}>See a finished example</button>
+                    <button type="button" className="example-pill sample-pill" onPointerEnter={() => { import('../data/samples.js').catch(() => {}) }} onClick={openSample}>See a finished example</button>
                     <span className="examples-row-label">or try one:</span>
                     {examples.map(example => (
                       <button type="button" key={example.label} className="example-pill" onClick={() => setInput(example.text)}>{example.label}</button>
@@ -107,16 +117,19 @@ export default function GeneratorPage({ kind, examples }) {
           <div className="generation-actions"><button type="button" className="reset-btn" onClick={cancel}>Cancel generation</button></div>
         </>}
 
-        {(streaming || view === 'results') && (
+        {sets.map(({ id, pending, hidden }) => (
           <ResultsView
+            key={id}
             kind={kind}
-            personas={streaming ? arriving : personas}
-            description={streaming ? input.trim() || 'Uploaded image' : description}
-            pending={streaming}
-            error={error}
+            personas={pending ? arriving : personas}
+            sketches={pending ? sketches : undefined}
+            description={pending ? running : description}
+            pending={pending}
+            hidden={hidden}
+            error={hidden ? '' : error}
             retryAt={retryAt}
-            note={isSample && !streaming ? 'A prepared example, so you can look around. Describe your own to generate three new people.' : undefined}
-            actions={streaming
+            note={isSample && !pending ? 'A prepared example, so you can look around. Describe your own to generate three new people.' : undefined}
+            actions={pending
               ? <button type="button" className="reset-btn" onClick={cancel}>Cancel generation</button>
               : <>
                 <button type="button" className="reset-btn" onClick={edit}>Edit description</button>
@@ -124,7 +137,7 @@ export default function GeneratorPage({ kind, examples }) {
                 <button type="button" className="reset-btn" onClick={newProduct}>← New {kind === 'main' || kind === 'deploy' ? 'product' : 'brand'}</button>
               </>}
           />
-        )}
+        ))}
       </main>
       {view !== 'input' && <Footer />}
     </div>

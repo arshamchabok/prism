@@ -1,7 +1,7 @@
 import { ANSWER_LIMIT, MAX_QUESTIONS, QUESTION_LIMIT } from '../shared/interview.js'
 import { TEXT_LIMIT } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
-import { callWorker } from './persona-client.js'
+import { callWorker, dailyLimitError } from './persona-client.js'
 
 const NOT_YET = 'Interviews are not available yet. Please try again later.'
 const UNAVAILABLE = 'This person could not answer just now. Please try again shortly.'
@@ -22,7 +22,7 @@ async function readAnswer(response, onText) {
     if (event === 'text' && typeof data.text === 'string') {
       answer += data.text
       onText?.(answer)
-    } else if (event === 'error') throw failure(data.status)
+    } else if (event === 'error') throw dailyLimitError(data) ?? failure(data.status)
     else if (event === 'done') {
       if (!answer.trim()) throw new Error(UNAVAILABLE)
       return answer.trim().slice(0, ANSWER_LIMIT)

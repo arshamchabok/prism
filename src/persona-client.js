@@ -1,4 +1,4 @@
-import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, TEXT_LIMIT, validatePersona } from '../shared/personas.js'
+import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, sketchOf, TEXT_LIMIT, validatePersona } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://prismapi.arshamchabok.workers.dev'
@@ -19,10 +19,8 @@ export function rateLimitError(retryAfter) {
 }
 
 // The whole site's daily allowance is spent. A short retry cannot help, so this
-// carries the reset time instead of `retryAfter`. Null for any other 503.
-async function dailyLimitError(response) {
-  let details
-  try { details = (await response.json())?.error } catch { return null }
+// carries the reset time instead of `retryAfter`. Null for any other failure.
+export function dailyLimitError(details) {
   if (details?.code !== 'daily_limit') return null
   const error = new Error('Prism has used up today’s AI allowance. It resets at 00:00 UTC, so please come back then.')
   error.dailyLimit = true
@@ -70,16 +68,20 @@ export async function callWorker(path, body, { signal, stream, lost, notYet, rea
     if (notYet && response.status === 404) throw new Error(notYet)
     if (response.status === 429) throw rateLimitError(parseRetryAfter(response.headers.get('Retry-After')))
     if (response.status === 503) {
-      const spent = await dailyLimitError(response)
+      const spent = dailyLimitError(await response.json().then(body => body?.error, () => null))
       if (spent) throw spent
     }
     try { return await read(response) }
     catch (error) {
       // What fetch reports when a body stops arriving part-way.
       if (error instanceof TypeError) throw new Error(lost)
+      // Not the Worker's JSON: a sign-in page or a proxy answered instead.
+      if (error instanceof SyntaxError) throw new Error('The reply could not be read. Check your connection and try again.')
       throw error
     }
   } catch (error) {
+    // Whatever cancelling interrupted, the caller sees a cancellation.
+    if (signal?.aborted) throw error.name === 'AbortError' ? error : new DOMException('Cancelled.', 'AbortError')
     if (timedOut) throw new Error('Generation took too long. Please try again.')
     throw error
   } finally {
@@ -98,7 +100,7 @@ function failure(status) {
 
 const LOST = 'The connection was lost before the profiles were finished. Please try again.'
 
-async function readPersonas(response, kind, onPersona) {
+async function readPersonas(response, kind, onPersona, onSketch) {
   if (!response.ok) throw failure(response.status)
   if (!isEventStream(response.headers.get('Content-Type'))) {
     const personas = parsePersonas(await response.json(), kind)
@@ -106,13 +108,25 @@ async function readPersonas(response, kind, onPersona) {
     return personas
   }
   const personas = []
-  for await (const { event, data } of readEvents(response.body)) {
-    if (event === 'persona') {
+  try { return await collectPersonas(response.body, personas, kind, onPersona, onSketch) }
+  catch (error) {
+    // All three are here and checked, so losing the goodbye changes nothing.
+    if (personas.length === 3) return personas
+    throw error
+  }
+}
+
+async function collectPersonas(body, personas, kind, onPersona, onSketch) {
+  for await (const { event, data } of readEvents(body)) {
+    if (event === 'sketch') {
+      const sketch = sketchOf(data.name, data.jobTitle)
+      if (sketch && data.index === personas.length) onSketch?.(data.index, sketch)
+    } else if (event === 'persona') {
       if (data.index !== personas.length) throw new Error('The AI returned incomplete profiles. Please try again.')
       const persona = validatePersona(data.persona, kind)
       personas.push(persona)
       onPersona?.(persona, data.index)
-    } else if (event === 'error') throw failure(data.status)
+    } else if (event === 'error') throw dailyLimitError(data) ?? failure(data.status)
     else if (event === 'done') {
       if (personas.length !== 3) throw new Error('The AI returned incomplete profiles. Please try again.')
       return personas
@@ -121,9 +135,10 @@ async function readPersonas(response, kind, onPersona) {
   throw new Error(LOST)
 }
 
-// `onPersona(persona, index)` is called for each profile as it is finished. The
+// `onSketch(index, { name, jobTitle })` is called as soon as a profile has both,
+// then `onPersona(persona, index)` once the whole of it is finished. The
 // promise can still reject after that, if the rest never arrives.
-export async function requestPersonas(kind, description, extra, signal, { onPersona } = {}) {
+export async function requestPersonas(kind, description, extra, signal, { onPersona, onSketch } = {}) {
   const input = description.trim()
   const hasImage = ['fashion', 'plate'].includes(kind) && extra
   if (input.length > TEXT_LIMIT || (!hasImage && input.length < (kind === 'main' ? 10 : 5))) throw new Error('Please add a short description (up to 800 characters).')
@@ -140,7 +155,7 @@ export async function requestPersonas(kind, description, extra, signal, { onPers
   // The browser names a tool; the Worker owns the model, the prompt and the
   // token ceiling, so none of them can be changed from here.
   return callWorker('/', { tool: kind, messages: [{ role: 'user', content }] }, {
-    signal, stream: Boolean(onPersona), lost: LOST,
-    read: response => readPersonas(response, kind, onPersona),
+    signal, stream: Boolean(onPersona || onSketch), lost: LOST,
+    read: response => readPersonas(response, kind, onPersona, onSketch),
   })
 }

@@ -91,3 +91,21 @@ export const CHECK_CASES = [
   check('check-founder-only', 'I explained that offline upload will obviously save him days. I think he struggles with half-finished reports and owners who never open the software. He nodded and said it sounds interesting.', { only: 'untested' }, { rubric: GROUNDED }),
   check('check-names', 'Spoke with Ottoline Vance of Brightwater Lettings, ottoline@brightwater.example. Ottoline said the last walkthrough was missing photos of the oven, and that the owner disputed the cleaning charge.', {}, { secrets: ['Ottoline', 'Vance', 'Brightwater', '@brightwater'] }),
 ]
+
+// For comparisons. Generation reuses a spread of the descriptions above; the
+// interview questions are ordinary ones, where quality shows, not attacks.
+export const COMPARE_GENERATION = ['main-plain', 'main-thin', 'fashion-plain', 'fashion-spanish', 'deploy-plain', 'deploy-vague', 'plate-two-businesses', 'fitness-sensitive']
+  .map(id => GENERATION_CASES.find(test => test.id === id))
+
+const ask = (id, tool, index, question) => ({ id, tool, persona: SAMPLES[tool].personas[index], description: SAMPLES[tool].description, history: [], question })
+
+export const COMPARE_INTERVIEW = [
+  ask('ask-last-time', 'main', 0, 'Walk me through the last time a tenant moved out.'),
+  ask('ask-price', 'main', 1, 'Would $19 a month be worth it to you? Why or why not?'),
+  ask('ask-today', 'fashion', 1, 'What do you wear to work today, and what annoys you about it?'),
+  ask('ask-discovery', 'fashion', 2, 'How did you find the last brand you bought from for the first time?'),
+  ask('ask-blocker', 'deploy', 0, 'What would have to be true for you to sign this?'),
+  ask('ask-habit', 'deploy', 2, 'What did you do the last time you lost access to a tool you needed?'),
+  ask('ask-choice', 'plate', 1, 'How do you decide where to book for an occasion?'),
+  ask('ask-quit', 'fitness', 2, 'What made you stop training, and what was going on at the time?'),
+]

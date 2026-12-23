@@ -54,14 +54,17 @@ export function findQuote(quote, notes) {
 // the notes, whatever the model says it read.
 export function validateCheck(value, notes) {
   if (!Array.isArray(value?.findings) || !value.findings.length || !Array.isArray(value.nextQuestions)) throw new Error('The check came back incomplete.')
-  const findings = value.findings.slice(0, MAX_FINDINGS).map(finding => {
+  // One malformed finding is left out rather than costing the reader the rest.
+  const findings = value.findings.flatMap(finding => {
     const verdict = VERDICTS.find(item => item === String(finding?.verdict).toLowerCase())
-    if (!verdict || !within(finding.claim, 500) || !within(finding.note, 1000)) throw new Error('The check came back incomplete.')
+    if (!verdict || !within(finding.claim, 500) || typeof finding.note !== 'string' || finding.note.length > 1000) return []
     const claim = finding.claim.trim()
-    if (verdict === 'untested') return { claim, verdict, quote: '', note: finding.note.trim() }
+    const note = finding.note.trim()
+    if (verdict === 'untested') return [{ claim, verdict, quote: '', note }]
     const quote = findQuote(finding.quote, notes)
-    return quote ? { claim, verdict, quote, note: finding.note.trim() } : { claim, verdict: 'untested', quote: '', note: UNPROVEN }
-  })
+    return [quote ? { claim, verdict, quote, note } : { claim, verdict: 'untested', quote: '', note: UNPROVEN }]
+  }).slice(0, MAX_FINDINGS)
+  if (!findings.length) throw new Error('The check came back incomplete.')
   const nextQuestions = value.nextQuestions.slice(0, 3)
   if (nextQuestions.length !== 3 || !nextQuestions.every(item => within(item, 500))) throw new Error('The check came back incomplete.')
   return { findings, nextQuestions: nextQuestions.map(item => item.trim()) }

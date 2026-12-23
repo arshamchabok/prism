@@ -10,6 +10,7 @@ import ErrorNotice from './ErrorNotice.jsx'
 import GroupInterview from './GroupInterview.jsx'
 import Interview from './Interview.jsx'
 import RealityCheck from './RealityCheck.jsx'
+import Sigil from './Sigil.jsx'
 import Spectrum from './Spectrum.jsx'
 import { profilesToMarkdown } from '../utils/profileText.js'
 import { encodeShare } from '../utils/shareLink.js'
@@ -25,9 +26,27 @@ const VIEWS = {
 const TABS = [['profiles', 'Profiles'], ['compare', 'Compare'], ['group', 'Ask all three'], ['check', 'Reality check']]
 const NOTE = 'These are AI-generated hypotheses, not research. Test them in a real customer conversation before you build or spend against them.'
 
+/** Holds a place for someone still being written, by name once it is known. */
+function Waiting({ sketch, tone }) {
+  return (
+    <div className={`persona-wait tone-${tone}`}>
+      {sketch ? (
+        <div className="persona-meta">
+          <div className="persona-avatar"><Sigil name={sketch.name} /></div>
+          <div>
+            <p className="persona-name">{sketch.name}</p>
+            <p className="persona-title">{sketch.jobTitle}</p>
+          </div>
+        </div>
+      ) : <><i /><i /></>}
+      <i /><i /><i />
+    </div>
+  )
+}
+
 /** Three profiles and everything you can do with them. While `pending`, it
     shows the ones that have arrived and holds a place for the rest. */
-export default function ResultsView({ kind, personas, description, pending = false, note = NOTE, error, retryAt, actions, title }) {
+export default function ResultsView({ kind, personas, sketches = [], description, pending = false, hidden = false, note = NOTE, error, retryAt, actions, title }) {
   const { Card, title: ownTitle } = VIEWS[kind]
   const [openCard, setOpenCard] = useState(-1)
   const [tab, setTab] = useState('profiles')
@@ -41,7 +60,7 @@ export default function ResultsView({ kind, personas, description, pending = fal
   const [talks, setTalks] = useState({})
   const heading = useRef(null)
 
-  useEffect(() => { heading.current?.focus({ preventScroll: true }) }, [pending])
+  useEffect(() => { if (!hidden) heading.current?.focus({ preventScroll: true }) }, [pending, hidden])
   useEffect(() => {
     if (openCard < 0) return
     document.querySelector('.persona-slot.is-open')?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
@@ -60,7 +79,7 @@ export default function ResultsView({ kind, personas, description, pending = fal
   const shareLink = async () => `${window.location.href.split('#')[0]}#/s/${await encodeShare({ kind, description, personas })}`
 
   return (
-    <section className={`results-section${pending ? ' is-pending' : ''}`} aria-busy={pending}>
+    <section className={`results-section${pending ? ' is-pending' : ''}`} aria-busy={pending} hidden={hidden}>
       <div className="results-header">
         <div>
           <h1 className="results-title" ref={heading} tabIndex={-1}>{title || ownTitle}</h1>
@@ -109,7 +128,7 @@ export default function ResultsView({ kind, personas, description, pending = fal
             )
           })}
           {pending && Array.from({ length: 3 - personas.length }, (_, i) => (
-            <div key={`wait-${i}`} className="persona-wait" aria-hidden="true"><i /><i /><i /><i /><i /></div>
+            <Waiting key={`wait-${personas.length + i}`} sketch={sketches[personas.length + i]} tone={personas.length + i + 1} />
           ))}
         </div>
       </>}

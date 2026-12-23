@@ -115,6 +115,19 @@ npm run evals -- --live --max-usd 5          # calls the API with ANTHROPIC_API_
 
 Options: `--only generation`, `interview`, `panel` or `check`, `--no-judge`, and `--judge-model <id>`. Before each call the runner checks that even the most expensive possible reply stays within `--max-usd`, and stops if not. Results are written to `evals/results/` as JSON and Markdown.
 
+### Choosing between models and prompts
+
+Pass or fail checks mostly tie, so a second mode asks which of two replies is better.
+
+```sh
+node evals/run.js --compare                            # free: checks the candidates and estimates the cost
+node evals/run.js --compare --live --max-usd <limit>   # the estimate prints the limit to use
+```
+
+[`evals/candidates.js`](evals/candidates.js) lists setups to try against the live one: model, thinking, effort, output cap and prompt, all built by the Worker's own functions. Every candidate answers the same cases, streamed, so the report shows time to the first profile and to the finish beside tokens (thinking included) and cost. A judge then compares each candidate's reply with the live reply without knowing which is which, in random order, and may call it a tie. A candidate is only called better or worse when the wins and losses are too lopsided to be chance, which at this number of cases takes nearly a clean sweep.
+
+Each reply is saved as it arrives, so running the command again continues a stopped run without paying twice. `evals/results/compare.md` holds the table and the judge's reasons, and `compare-outputs.md` every reply side by side. If `ANTHROPIC_API_KEY` is not set, a live run asks for the key at a hidden prompt and does not save it.
+
 Live runs call Anthropic directly, so the Worker's daily cap does not cover them.
 
 No live results are published here yet. The concrete-detail and vocabulary-overlap checks are rough proxies, and a judge's verdict is one model's opinion: read the replies before trusting a score.

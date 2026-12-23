@@ -7,7 +7,9 @@ import PlatePage from './pages/PlatePage.jsx'
 import FitnessPage from './pages/FitnessPage.jsx'
 import CardNav from './components/CardNav.jsx'
 
-const Prism = lazy(() => import('./components/Prism.jsx'))
+// Decoration, so it waits until the page itself is on screen.
+const idle = () => new Promise(resolve => window.requestIdleCallback ? window.requestIdleCallback(resolve, { timeout: 1500 }) : setTimeout(resolve, 300))
+const Prism = lazy(() => idle().then(() => import('./components/Prism.jsx')))
 const AboutPage = lazy(() => import('./pages/AboutPage.jsx'))
 const PrivacyPage = lazy(() => import('./pages/PrivacyPage.jsx'))
 const SharedPage = lazy(() => import('./pages/SharedPage.jsx'))

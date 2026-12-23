@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import worker from '../worker.js'
-import { MAX_TOKENS, PROMPTS } from '../shared/prompts.js'
+import { SETTINGS } from '../shared/models.js'
+import { PROMPTS } from '../shared/prompts.js'
 import { validatePersonas } from '../shared/personas.js'
 import { responseSchema } from '../shared/schema.js'
 import { apiResponse, personas, workerEnv } from './fixtures.js'
@@ -57,7 +58,7 @@ test('validates all five persona schemas and strips provider headers and private
       assert.equal(init.headers['x-api-key'], 'test-secret')
       const sent = JSON.parse(init.body)
       assert.equal(sent.model, 'claude-sonnet-5')
-      assert.equal(sent.max_tokens, MAX_TOKENS[kind])
+      assert.equal(sent.max_tokens, SETTINGS.generation.maxTokens[kind])
       assert.equal(sent.system[0].text, PROMPTS[kind])
       assert.equal(sent.system[0].cache_control.type, 'ephemeral')
       assert.equal(sent.thinking.type, 'disabled')
@@ -82,12 +83,12 @@ test('retries once without the optional field the provider rejected', async t =>
       assert.equal(sent.thinking, undefined)
       assert.equal(sent.output_config, undefined)
       assert.equal(sent.system, PROMPTS.main)
-      assert.ok(sent.max_tokens > MAX_TOKENS.main, 'thinking comes back on, so it needs room')
+      assert.ok(sent.max_tokens > SETTINGS.generation.maxTokens.main, 'thinking comes back on, so it needs room')
     }],
     ['Schema is too complex for compilation.', sent => {
       assert.deepEqual(sent.output_config, { effort: 'medium' })
       assert.equal(sent.thinking.type, 'disabled')
-      assert.equal(sent.max_tokens, MAX_TOKENS.main)
+      assert.equal(sent.max_tokens, SETTINGS.generation.maxTokens.main)
     }],
   ]
   for (const [message, check] of cases) {

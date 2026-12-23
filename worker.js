@@ -1,40 +1,15 @@
-import {
-  CHECK_MAX_TOKENS, CHECK_PROMPT, INTERVIEW_MAX_TOKENS, INTERVIEW_PROMPT,
-  MAX_TOKENS, PANEL_MAX_TOKENS, PANEL_PROMPT, PROMPTS,
-} from './shared/prompts.js'
+import { CHECK_PROMPT, INTERVIEW_PROMPT, PANEL_PROMPT, PROMPTS } from './shared/prompts.js'
+import { resolveSettings, roomToThink } from './shared/models.js'
 import { DailyLimitError, openCharge } from './shared/budget.js'
 import { validateCheck, validateCheckRequest } from './shared/check.js'
 import { panelView, validatePanel } from './shared/panel.js'
-import { IMAGE_LIMIT, parsePersonas, parseReply, validatePersona } from './shared/personas.js'
+import { IMAGE_LIMIT, parsePersonas, parseReply, sketchOf, validatePersona } from './shared/personas.js'
 import { validateInterview } from './shared/interview.js'
 import { createItemScanner, isEventStream, readEvents, sseEvent } from './shared/sse.js'
 import { CHECK_SCHEMA, responseSchema } from './shared/schema.js'
 
 const MAX_BODY = 6 * 1024 * 1024
 const productionOrigin = 'https://arshamchabok.github.io'
-
-// Sonnet 5 is the current generation of the tier this app already used: same
-// class of output, lower per-token price than sonnet-4-5.
-const MODEL = 'claude-sonnet-5'
-// A few sentences in character is well within the smallest current model, at a
-// twentieth of the price per token.
-const INTERVIEW_MODEL = 'claude-haiku-5-5'
-
-// Cost controls, in the order they matter here:
-// - thinking off: this is structured writing, not reasoning, and thinking
-//   tokens bill at output rates.
-// - effort medium: enough for a creative brief, less spend than the default.
-// - cache_control: a prompt read again inside 5 minutes bills at ~10%. Sonnet 5
-//   only caches prefixes of 1,024 tokens or more and silently ignores shorter
-//   ones, so this pays off only on prompts that reach that length.
-// - structured output: the reply is held to the persona schema, so a paid
-//   generation is not lost to a missing key or broken JSON.
-// - per-tool max_tokens: a truncated response is billed and then lost, so the cap
-//   leaves headroom while still bounding a runaway reply.
-const TUNING = {
-  thinking: { type: 'disabled' },
-  output_config: { effort: 'medium' },
-}
 
 // The browser gives up at 90 seconds; both attempts share this deadline.
 const UPSTREAM_TIMEOUT = 80000
@@ -60,7 +35,25 @@ async function readBody(request, limit = MAX_BODY) {
   return JSON.parse(new TextDecoder().decode(bytes))
 }
 
-export function validateRequest(body) {
+// One Anthropic request. The settings decide how it is answered, and everything
+// else about it is fixed here. `cache` marks the prompt for reuse, which pays
+// off only when it reaches 1,024 tokens on Sonnet 5; shorter ones are ignored.
+// `schema` holds the reply to a shape, so a paid one is not lost to a missing key.
+function buildPayload({ model, thinking, effort, maxTokens, prompt }, { system, schema, content, cache }) {
+  const config = { ...(effort ? { effort } : {}), ...(schema ? { format: { type: 'json_schema', schema } } : {}) }
+  return {
+    model,
+    max_tokens: maxTokens,
+    ...(thinking ? { thinking } : {}),
+    ...(Object.keys(config).length ? { output_config: config } : {}),
+    system: [{ type: 'text', text: prompt ?? system, ...(cache ? { cache_control: { type: 'ephemeral' } } : {}) }],
+    messages: [{ role: 'user', content }],
+  }
+}
+
+// Each builder below checks a body and turns it into requests. `overrides` is
+// for the evals: see resolveSettings.
+export function validateRequest(body, overrides) {
   if (!body || typeof body !== 'object' || Object.keys(body).some(key => !['tool', 'messages'].includes(key))) throw new Error()
   const kind = body.tool
   if (typeof kind !== 'string' || !Object.hasOwn(PROMPTS, kind)) throw new Error()
@@ -80,68 +73,47 @@ export function validateRequest(body) {
     if (!matches) throw new Error()
     content = [{ type: 'image', source: { type: 'base64', media_type: image.media_type, data: image.data } }, { type: 'text', text }]
   }
-  const payload = {
-    model: MODEL,
-    max_tokens: MAX_TOKENS[kind],
-    ...TUNING,
-    output_config: { ...TUNING.output_config, format: { type: 'json_schema', schema: responseSchema(kind, hasImage) } },
-    system: [{ type: 'text', text: PROMPTS[kind], cache_control: { type: 'ephemeral' } }],
-    messages: [{ role: 'user', content }],
-  }
+  const payload = buildPayload(resolveSettings('generation', overrides, kind), { system: PROMPTS[kind], schema: responseSchema(kind, hasImage), content, cache: true })
   return { kind, hasImage, payload }
 }
 
-// Haiku, thinking off, everything variable as JSON data in one user message.
-const spokenPayload = (prompt, maxTokens, view) => ({
-  model: INTERVIEW_MODEL,
-  max_tokens: maxTokens,
-  thinking: { type: 'disabled' },
-  output_config: { effort: 'low' },
-  system: [{ type: 'text', text: prompt }],
-  messages: [{ role: 'user', content: JSON.stringify(view) }],
-})
-
-export function interviewPayload(body) {
+export function interviewPayload(body, overrides) {
   const { persona, description, history, question } = validateInterview(body)
-  return spokenPayload(INTERVIEW_PROMPT, INTERVIEW_MAX_TOKENS, { persona, description, history, question })
+  return buildPayload(resolveSettings('interview', overrides), { system: INTERVIEW_PROMPT, content: JSON.stringify({ persona, description, history, question }) })
 }
 
 // One request per person at the table, in the order the personas were sent.
-export function panelPayloads(body) {
+export function panelPayloads(body, overrides) {
   const panel = validatePanel(body)
-  return panel.personas.map((_, index) => spokenPayload(PANEL_PROMPT, PANEL_MAX_TOKENS, panelView(panel, index)))
+  const settings = resolveSettings('panel', overrides)
+  return panel.personas.map((_, index) => buildPayload(settings, { system: PANEL_PROMPT, content: JSON.stringify(panelView(panel, index)) }))
 }
 
-// Weighing evidence is judgement, and it is asked for rarely, so this one stays
-// on the larger model.
-export function checkPayload(body) {
+export function checkPayload(body, overrides) {
   const { persona, notes } = validateCheckRequest(body)
-  return {
-    model: MODEL,
-    max_tokens: CHECK_MAX_TOKENS,
-    ...TUNING,
-    output_config: { ...TUNING.output_config, format: { type: 'json_schema', schema: CHECK_SCHEMA } },
-    system: [{ type: 'text', text: CHECK_PROMPT }],
-    messages: [{ role: 'user', content: JSON.stringify({ persona, notes }) }],
-  }
+  return buildPayload(resolveSettings('check', overrides), { system: CHECK_PROMPT, schema: CHECK_SCHEMA, content: JSON.stringify({ persona, notes }) })
 }
 
 // Which optional field a 400 is about, if any. Anthropic gives every rejected
 // request the same error type, so the message is the only thing to go on. An
 // unrecognised message means no retry: resending a bad image, or a request from
 // an account without credit, only fails again.
-function rejectedTuning(message) {
-  if (/schema|grammar|output_config\.format|structured output/i.test(message)) return 'format'
-  if (/thinking|effort|output_config|cache_control/i.test(message)) return 'all'
-  return null
+function rejectedTuning(message, payload) {
+  // Messages can go on to suggest another setting, so the first one named counts.
+  const named = message.match(/schema|grammar|output_config\.format|structured output|thinking|effort|output_config|cache_control/i)?.[0].toLowerCase()
+  if (!named) return null
+  if (named === 'thinking') return payload.thinking ? 'thinking' : 'all'
+  if (/schema|grammar|format|structured/.test(named)) return payload.output_config?.format ? 'format' : null
+  return 'all'
 }
 
 function withoutTuning(payload, rejected) {
   const { thinking, output_config, ...plain } = payload
-  if (rejected === 'format') return { ...plain, thinking, output_config: { effort: output_config.effort } }
-  // Sonnet 5 thinks by default once the field is gone, and thinking counts
-  // against max_tokens, so leave it room.
-  return { ...plain, max_tokens: plain.max_tokens * 2, system: plain.system[0].text }
+  if (rejected === 'format') return { ...plain, ...(thinking ? { thinking } : {}), output_config: { effort: output_config.effort } }
+  // Current models think by default once the field is gone.
+  const max_tokens = roomToThink(plain.max_tokens)
+  if (rejected === 'thinking') return { ...plain, max_tokens, ...(output_config ? { output_config } : {}) }
+  return { ...plain, max_tokens, system: plain.system[0].text }
 }
 
 async function readError(response) {
@@ -159,12 +131,17 @@ async function callAnthropic(payload, key, cancelled, call) {
     headers: { 'Content-Type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
     body: JSON.stringify(body),
   })
+  // Nothing is owed until something is sent, and an unknown cost is null.
+  const begin = () => { call.cost = 0; cancelled.throwIfAborted(); call.cost = null }
+  begin()
   let response = await send(payload)
   let error = response.ok ? null : await readError(response)
-  const rejected = response.status === 400 && rejectedTuning(String(error.message ?? ''))
+  const rejected = response.status === 400 && rejectedTuning(String(error.message ?? ''), payload)
   if (rejected) {
     const plain = withoutTuning(payload, rejected)
+    call.cost = 0
     await call.cover(plain)
+    begin()
     response = await send(plain)
     error = response.ok ? null : await readError(response)
   }
@@ -188,7 +165,7 @@ function retryAfter(response) {
 
 // Reads Anthropic's events, hands text to `onText`, and returns the stop reason.
 // Usage arrives in two parts and is final only when the message is.
-async function readText(body, call, onText, onPing) {
+async function readText(body, call, onText) {
   let stopReason = null
   let usage = {}
   for await (const { data } of readEvents(body)) {
@@ -198,7 +175,6 @@ async function readText(body, call, onText, onPing) {
       stopReason = data.delta?.stop_reason ?? stopReason
       usage = { ...usage, ...data.usage }
     }
-    else if (data.type === 'ping') onPing()
     else if (data.type === 'error') throw Object.assign(new Error(), { status: data.error?.type === 'overloaded_error' ? 503 : 502 })
     else if (data.type === 'message_stop') { call.bill(usage); return stopReason }
   }
@@ -207,31 +183,39 @@ async function readText(body, call, onText, onPing) {
 
 const REFUSED = () => Object.assign(new Error(), { status: 422 })
 
-async function streamPersonas(body, call, kind, send, ping) {
-  const scan = createItemScanner()
+async function streamPersonas(body, call, kind, send) {
   let count = 0
-  let quietSince = Date.now()
-  const stopReason = await readText(body, call, text => {
-    // A departed visitor is only noticed when something is written to them, and
-    // a profile takes seconds to finish. Without this the rest is paid for.
-    if (Date.now() - quietSince >= HEARTBEAT) { ping(); quietSince = Date.now() }
-    for (const item of scan(text)) {
+  let glimpse = {}
+  const scan = createItemScanner({
+    onField(key, value, index) {
+      if (index > 2 || !['name', 'jobTitle'].includes(key) || Object.hasOwn(glimpse, key)) return
+      glimpse[key] = value
+      const sketch = sketchOf(glimpse.name, glimpse.jobTitle)
+      if (sketch) send('sketch', { index, ...sketch })
+    },
+    onItem(item, index) {
       // Throwing on the first bad profile stops paying for the ones after it.
-      if (count < 3) send('persona', { index: count, persona: validatePersona(item, kind) })
+      if (index < 3) send('persona', { index, persona: validatePersona(item, kind) })
       count++
-    }
-  }, ping)
+      glimpse = {}
+    },
+  })
+  let stopReason
+  try { stopReason = await readText(body, call, scan) }
+  catch (error) { if (count < 3) throw error }
+  // However the message ends, three valid profiles are what was asked for.
+  if (count >= 3) return
   if (stopReason === 'refusal') throw REFUSED()
-  if (count < 3) throw new Error('Incomplete profiles.')
+  throw new Error('Incomplete profiles.')
 }
 
-async function streamAnswer(body, call, say, ping) {
+async function streamAnswer(body, call, say) {
   let answered = false
   const stopReason = await readText(body, call, text => {
     if (!text) return
     answered = true
     say(text)
-  }, ping)
+  })
   if (stopReason === 'refusal') throw REFUSED()
   if (!answered) throw new Error('Empty answer.')
   // The cap is a cost limit, not an error: what was said still stands.
@@ -240,7 +224,7 @@ async function streamAnswer(body, call, say, ping) {
 
 // All three speak at once, so their events interleave. One person failing does
 // not silence the others; only when nobody managed an answer is it an error.
-async function streamPanel(payloads, calls, open, send, ping) {
+async function streamPanel(payloads, calls, open, send) {
   const failures = []
   await Promise.all(payloads.map(async (payload, index) => {
     try {
@@ -249,7 +233,7 @@ async function streamPanel(payloads, calls, open, send, ping) {
         const status = outwardStatus(response, error)
         throw Object.assign(new Error(), { status, ...(status === 429 ? { retryAfter: Number(retryAfter(response)) } : {}) })
       }
-      await streamAnswer(response.body, calls[index], text => send('text', { index, text }), ping)
+      await streamAnswer(response.body, calls[index], text => send('text', { index, text }))
       send('answered', { index })
     } catch (error) {
       failures.push(error)
@@ -266,11 +250,14 @@ const FAILURES = {
   504: 'Generation took too long. Please try again.',
 }
 
+const limitDetails = ({ resetAt }) => ({ code: 'daily_limit', resetAt })
+
 // Runs `produce` against an open response. Once streaming has begun the HTTP
 // status is spent, so every failure becomes one final error event.
 function eventStream(produce, cancel, headers, finish) {
   const encoder = new TextEncoder()
   let open = true
+  let heartbeat
   return new Response(new ReadableStream({
     async start(controller) {
       const write = text => { if (open) controller.enqueue(encoder.encode(text)) }
@@ -278,18 +265,34 @@ function eventStream(produce, cancel, headers, finish) {
       const ping = () => write(': ping\n\n')
       try {
         ping()
-        await produce(send, ping)
+        // A departed visitor is only noticed when something is written to them,
+        // and the model can go quiet for half a minute while it thinks. Without
+        // this, the rest of a reply nobody will read is paid for.
+        heartbeat = setInterval(ping, HEARTBEAT)
+        await produce(send)
         send('done')
       } catch (error) {
         const status = error.status ?? (error.name === 'TimeoutError' ? 504 : 502)
-        send('error', { status, message: FAILURES[status] ?? 'Generation could not finish. Please try again.', ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}) })
+        send('error', { status, message: FAILURES[status] ?? 'Generation could not finish. Please try again.', ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}), ...(error instanceof DailyLimitError ? limitDetails(error) : {}) })
         cancel()
       }
+      clearInterval(heartbeat)
       finish()
       if (open) { open = false; controller.close() }
     },
-    cancel() { open = false; cancel() },
+    cancel() { open = false; clearInterval(heartbeat); cancel() },
   }), { headers: { ...headers, 'Content-Type': 'text/event-stream' } })
+}
+
+// One household or server is usually given a whole IPv6 /64, which is more
+// addresses than could ever be limited one by one, so those share a key.
+function visitorKey(ip) {
+  if (!ip.includes(':')) return ip
+  const [head, tail] = ip.toLowerCase().split('::')
+  const groups = head ? head.split(':') : []
+  const rest = tail ? tail.split(':') : []
+  if (tail !== undefined) while (groups.length + rest.length < 8) groups.push('0')
+  return [...groups, ...rest].slice(0, 4).map(group => group.replace(/^0+(?=.)/, '')).join(':') + '::/64'
 }
 
 // Each paid endpoint: its own rate limiters, the largest body it reads, and how
@@ -325,12 +328,12 @@ export default {
     }
     const json = (status, message, extra = {}, details = {}) => new Response(JSON.stringify({ error: { message, ...details } }), { status, headers: { ...headers, ...extra } })
     const unavailable = () => json(503, 'Generation is temporarily unavailable.')
-    const spent = ({ resetAt }) => json(503, 'Prism has reached its daily limit. It resets at 00:00 UTC.', { 'Retry-After': String(Math.max(1, Math.ceil((Date.parse(resetAt) - Date.now()) / 1000))) }, { code: 'daily_limit', resetAt })
+    const spent = error => json(503, 'Prism has reached its daily limit. It resets at 00:00 UTC.', { 'Retry-After': String(Math.max(1, Math.ceil((Date.parse(error.resetAt) - Date.now()) / 1000))) }, limitDetails(error))
     const path = new URL(request.url).pathname
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : null
     if (!route) return json(404, 'Not found.')
     if (!allowed.has(origin)) return json(403, 'Origin not allowed.')
-    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '600' } })
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: { ...headers, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '7200' } })
     if (request.method !== 'POST') return json(405, 'Method not allowed.', { Allow: 'POST, OPTIONS' })
     if (request.headers.get('Content-Type')?.split(';')[0].trim().toLowerCase() !== 'application/json') return json(415, 'Use application/json.')
     const wantsStream = (request.headers.get('Accept') || '').split(',').some(isEventStream)
@@ -342,7 +345,7 @@ export default {
     try {
       const ip = request.headers.get('CF-Connecting-IP')
       if (!ip) return json(403, 'Request could not be verified.')
-      const client = await perIp.limit({ key: ip })
+      const client = await perIp.limit({ key: visitorKey(ip) })
       if (!client.success) return json(429, 'Please wait before trying again.', { 'Retry-After': String(RETRY_AFTER) })
       const global = await overall.limit({ key: route.name })
       if (!global.success) return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': String(RETRY_AFTER) })
@@ -365,7 +368,7 @@ export default {
     if (request.signal?.aborted) abandon()
     request.signal?.addEventListener('abort', abandon, { once: true })
     const open = (payload, call) => callAnthropic(payload, env.ANTHROPIC_API_KEY, abandoned.signal, call)
-    if (path === '/panel') return eventStream((send, ping) => streamPanel(job.payloads, charge.calls, open, send, ping), abandon, headers, finish)
+    if (path === '/panel') return eventStream(send => streamPanel(job.payloads, charge.calls, open, send), abandon, headers, finish)
     const [call] = charge.calls
     let handedOver = false
     try {
@@ -378,9 +381,9 @@ export default {
       }
       if (streaming) {
         handedOver = true
-        return eventStream((send, ping) => path === '/interview'
-          ? streamAnswer(response.body, call, text => send('text', { text }), ping)
-          : streamPersonas(response.body, call, job.kind, send, ping), abandon, headers, finish)
+        return eventStream(send => path === '/interview'
+          ? streamAnswer(response.body, call, text => send('text', { text }))
+          : streamPersonas(response.body, call, job.kind, send), abandon, headers, finish)
       }
       const data = await response.json()
       call.bill(data?.usage)

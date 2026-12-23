@@ -10,6 +10,13 @@ import { checkPayload, interviewPayload, panelPayloads } from '../worker.js'
 import { PRICES as WORKER_PRICES } from '../shared/budget.js'
 import { CHECK_PROMPT, INTERVIEW_PROMPT, PANEL_PROMPT, PROMPTS } from '../shared/prompts.js'
 import { SAMPLES } from '../src/data/samples.js'
+import { builders, buildRequest, candidateProblems, compare, grade, report, schedule, signTest, tally, timedCall, verdictFor, outputs } from '../evals/compare.js'
+import { CANDIDATES as REAL } from '../evals/candidates.js'
+import { apiKey, promptHidden } from '../evals/key.js'
+import { preferenceRequest, readPreference } from '../evals/judge.js'
+import { COMPARE_GENERATION, COMPARE_INTERVIEW } from '../evals/cases.js'
+import { sseEvent } from '../shared/sse.js'
+import { EventEmitter } from 'node:events'
 
 const good = kind => structuredClone(SAMPLES[kind].personas)
 const change = (kind, edit) => { const personas = good(kind); edit(personas); return personas }
@@ -234,4 +241,169 @@ test('live run: stops at the limit, and after repeated failures', async () => {
   const broken = await main(['--live', '--max-usd', '50'], { ...quiet, env, fetchImpl: async () => { calls++; return Response.json({ error: { message: 'bad key' } }, { status: 401 }) } })
   assert.equal(calls, 3)
   assert.match(broken.stopped, /three failed/)
+})
+
+// ---- comparison mode
+
+const entry = (id, settings = {}) => ({ id, label: id.toUpperCase(), settings })
+const CANDIDATES = {
+  generation: [entry('live'), entry('opus', { model: 'claude-opus-5-6' })],
+  interview: [entry('live'), entry('sonnet', { model: 'claude-sonnet-5' }), entry('terse', { prompt: 'Answer in one sentence.' })],
+}
+
+const stream = (model, text) => new Response([
+  sseEvent('message_start', { type: 'message_start', message: { model, usage: { input_tokens: 1000, output_tokens: 1 } } }),
+  ...[text.slice(0, 40), text.slice(40)].map(part => sseEvent('content_block_delta', { type: 'content_block_delta', delta: { type: 'text_delta', text: part } })),
+  sseEvent('message_delta', { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 500, output_tokens_details: { thinking_tokens: 200 } } }),
+  sseEvent('message_stop', { type: 'message_stop' }),
+].join(''))
+
+// Every generation is a sample; the judge always prefers whichever reply says "claude-opus".
+function api(log, { prefer = () => 'tie' } = {}) {
+  return async (url, init) => {
+    const body = JSON.parse(init.body)
+    log.push(body)
+    if (!body.stream) {
+      const { A, B } = JSON.parse(body.messages[0].content)
+      return Response.json({ model: body.model, stop_reason: 'end_turn', usage: { input_tokens: 2000, output_tokens: 300 }, content: [{ type: 'text', text: JSON.stringify({ reason: 'because', winner: prefer(A, B) }) }] })
+    }
+    const tool = body.output_config?.format ? COMPARE_GENERATION.find(c => body.messages[0].content.includes(c.description)).tool : null
+    if (!tool) return stream(body.model, `I would check my binder first. Written by ${body.model} in one plain sentence.`)
+    const personas = good(tool)
+    personas[0].quote = `${personas[0].quote} ${body.model}`
+    return stream(body.model, JSON.stringify({ personas }))
+  }
+}
+const memory = () => { let state = null; const files = {}; return { files, load: async () => state && structuredClone(state), save: async (next, out) => { state = structuredClone(next); Object.assign(files, out) } } }
+const options = (extra) => ({ candidates: CANDIDATES, suites: ['generation', 'interview'], judgeModel: 'claude-opus-5-6', live: true, maxUsd: 50, getKey: async () => 'secret-key', log: () => {}, ...extra })
+
+test('compare: rejects candidates that are malformed or whose settings the request ignores', async t => {
+  const problems = list => candidateProblems({ generation: list }, ['generation']).join(' | ')
+  assert.match(problems([entry('live', { effort: 'low' })]), /empty settings/)
+  assert.match(problems([entry('live'), entry('live')]), /not unique/)
+  assert.match(problems([entry('live'), entry('x', { temperature: 1 })]), /unknown setting temperature/)
+  assert.equal(problems([entry('live'), entry('x', { model: 'claude-opus-5-6', effort: 'high', thinking: { type: 'adaptive' }, maxTokens: 9000, prompt: { main: 'New main prompt.' } })]), '')
+  assert.match(problems([entry('live'), entry('x', { effort: 'medium' })]), /same requests as live/)
+  assert.match(problems([entry('live'), entry('x', { model: 'claude-unknown' })]), /no price/)
+  assert.match(problems([entry('live'), entry('x', { model: 'claude-sonnet-5-6', thinking: { type: 'disabled' } })]), /could not be built/)
+  assert.match(candidateProblems(undefined, ['interview']).join(), /no candidates/)
+  const { validateRequest } = builders
+  t.after(() => { builders.validateRequest = validateRequest })
+  builders.validateRequest = body => validateRequest(body)
+  assert.match(problems([entry('live'), entry('x', { model: 'claude-opus-5-6' })]), /ignores model/)
+})
+
+test('compare: the real candidates build, and a prompt map is resolved by tool', () => {
+  assert.deepEqual(candidateProblems(REAL), [])
+  for (const test of COMPARE_GENERATION) {
+    const payload = buildRequest('generation', test, { prompt: { [test.tool]: `For ${test.tool}` } })
+    assert.equal(payload.system[0].text, `For ${test.tool}`)
+  }
+})
+
+test('compare: every candidate meets every case, and takes turns going first', () => {
+  const jobs = schedule(CANDIDATES, ['generation', 'interview'])
+  assert.equal(jobs.length, 2 * COMPARE_GENERATION.length + 3 * COMPARE_INTERVIEW.length)
+  assert.deepEqual(jobs.slice(0, 4).map(j => j.candidate.id), ['live', 'opus', 'opus', 'live'])
+})
+
+test('compare: times the first complete profile and counts thinking in the tokens', async () => {
+  let clock = 0
+  const payload = { model: 'claude-sonnet-5', max_tokens: 100 }
+  const budget = new Budget(1)
+  const reply = await timedCall(payload, { key: 'k', budget, suite: 'generation', now: () => clock += 1000, fetchImpl: async () => stream(payload.model, JSON.stringify({ personas: good('main') })) })
+  assert.ok(reply.firstSeconds > 0 && reply.firstSeconds < reply.totalSeconds)
+  assert.equal(reply.outputTokens, 500)
+  assert.equal(reply.thinkingTokens, 200)
+  assert.equal(budget.spent, costOf(payload.model, { input_tokens: 1000, output_tokens: 500 }))
+  await assert.rejects(timedCall(payload, { key: 'k', budget: new Budget(0), suite: 'generation', fetchImpl: () => assert.fail('over budget') }), /limit/)
+  const refused = new Budget(1)
+  await assert.rejects(timedCall(payload, { key: 'k', budget: refused, suite: 'interview', fetchImpl: async () => Response.json({ error: { message: 'no' } }, { status: 400 }) }), /400/)
+  assert.equal(refused.spent, 0)
+})
+
+test('compare: the judge is blind, and its reply is checked', () => {
+  const request = preferenceRequest('generation', 'input', 'one', 'two')
+  const sent = JSON.parse(request.messages[0].content)
+  assert.deepEqual(Object.keys(sent), ['criteria', 'input', 'A', 'B'])
+  assert.doesNotMatch(request.messages[0].content, /claude|sonnet|haiku/i)
+  const reply = text => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] })
+  assert.equal(readPreference(reply('{"winner":"B","reason":"r"}')).winner, 'B')
+  for (const bad of [reply('{"winner":"C","reason":"r"}'), reply('x'), { stop_reason: 'max_tokens' }]) assert.equal(readPreference(bad), null)
+})
+
+test('compare: only names a winner when the split is unlikely to be chance', () => {
+  assert.equal(signTest(0, 0), 1)
+  assert.equal(signTest(8, 0), 2 / 256)
+  assert.equal(signTest(3, 3), 1)
+  assert.equal(verdictFor(8, 0, 4).text, 'better than live')
+  assert.equal(verdictFor(0, 8, 4).text, 'worse than live')
+  assert.equal(verdictFor(6, 0, 1).text, 'better than live')
+  assert.equal(verdictFor(6, 0, 4).text, 'no clear difference')
+  assert.equal(verdictFor(5, 2, 1).text, 'no clear difference')
+})
+
+test('compare: an unusable reply is graded as one', () => {
+  assert.equal(grade('generation', COMPARE_GENERATION[0], { text: JSON.stringify({ personas: good('main') }), stopReason: 'end_turn' }).usable, true)
+  assert.equal(grade('generation', COMPARE_GENERATION[0], { text: '{"personas":[]}', stopReason: 'end_turn' }).usable, false)
+  assert.equal(grade('interview', COMPARE_INTERVIEW[0], { text: '', stopReason: 'end_turn' }).usable, false)
+})
+
+test('compare: offline prints an estimate and calls nothing', async t => {
+  const lines = []
+  const { cost } = await compare(options({ live: false, store: memory(), log: line => lines.push(line), getKey: () => assert.fail('asked for a key'), fetchImpl: () => assert.fail('called') }))
+  assert.ok(cost.expected > 0 && cost.expected < cost.ceiling)
+  assert.match(lines.join('\n'), /--compare --live --max-usd \d+/)
+})
+
+test('compare: maps blind verdicts back to the right candidate, and resumes for free', async t => {
+  const sent = []
+  const store = memory()
+  const prefer = (a, b) => JSON.stringify(a).includes('claude-opus') ? 'A' : JSON.stringify(b).includes('claude-opus') ? 'B' : 'tie'
+  const { state } = await compare(options({ store, fetchImpl: api(sent, { prefer }) }))
+  const [, opus] = tally(state, CANDIDATES, 'generation')
+  assert.deepEqual([opus.wins, opus.ties, opus.losses], [8, 0, 0])
+  assert.equal(opus.text, 'better than live')
+  assert.ok(new Set(Object.values(state.verdicts).map(v => v.shownFirst)).size === 2, 'both orders were used')
+  assert.doesNotMatch(JSON.stringify(state) + Object.values(store.files).join(), /secret-key/)
+  assert.match(store.files['compare.md'], /8 \/ 0 \/ 0/)
+  assert.match(store.files['compare-outputs.md'], /### OPUS/)
+  assert.ok(sent.filter(body => body.stream).length === 2 * 8 + 3 * 8)
+
+  const again = []
+  const second = await compare(options({ store, fetchImpl: api(again, { prefer }) }))
+  assert.equal(again.length, 0)
+  assert.equal(second.state.spentUsd, state.spentUsd)
+
+  // A changed candidate is run and judged again; the others are not.
+  const changed = { ...CANDIDATES, generation: [CANDIDATES.generation[0], entry('opus', { model: 'claude-opus-5-6', effort: 'high' })] }
+  const third = []
+  await compare(options({ store, candidates: changed, fetchImpl: api(third, { prefer }) }))
+  assert.equal(third.filter(body => body.stream).length, 8)
+})
+
+test('compare: stops at the limit, then finishes without repeating calls', async t => {
+  const store = memory()
+  const first = []
+  const { state } = await compare(options({ store, maxUsd: 0.2, fetchImpl: api(first) }))
+  assert.match(state.stopped, /limit.*again/)
+  assert.ok(state.spentUsd <= 0.2)
+  const rest = []
+  const done = await compare(options({ store, fetchImpl: api(rest) }))
+  assert.equal(done.state.stopped, undefined)
+  assert.equal([...first, ...rest].filter(body => body.stream).length, 2 * 8 + 3 * 8)
+})
+
+test('key: from the environment, else a hidden prompt, else a clear error', async () => {
+  const tty = { isTTY: true }
+  assert.equal(await apiKey({ ANTHROPIC_API_KEY: 'env' }, { input: tty, output: tty, ask: () => assert.fail('asked') }), 'env')
+  assert.equal(await apiKey({}, { input: tty, output: tty, ask: async () => 'typed' }), 'typed')
+  await assert.rejects(apiKey({}, { input: {}, output: tty, ask: () => assert.fail('asked') }), /ANTHROPIC_API_KEY/)
+
+  const input = Object.assign(new EventEmitter(), { setRawMode() {}, setEncoding() {}, resume() {}, pause() {} })
+  let shown = ''
+  const typed = promptHidden('Key: ', input, { write: text => { shown += text } })
+  for (const chunk of ['sk-', 'x', '\b', '\u001b[200~abc\u001b[201~', '\r']) input.emit('data', chunk)
+  assert.equal(await typed, 'sk-abc')
+  assert.equal(shown, 'Key: \n')
 })

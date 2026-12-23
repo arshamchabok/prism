@@ -37,12 +37,20 @@ export async function* readEvents(body) {
   }
 }
 
-// Feeds on JSON text in pieces and returns each object that sits directly in
-// the outermost array as soon as its closing brace arrives. Works for both
-// {"personas":[...]} and a bare array.
-export function createItemScanner() {
+// Feeds on JSON text in pieces and reports each object that sits directly in the
+// outermost array as soon as its closing brace arrives: onItem(item, index).
+// The same objects are returned from the call that completed them.
+// Before that, onField(key, value, index) reports each of its own string values
+// as they close. Works for both {"personas":[...]} and a bare array.
+export function createItemScanner({ onItem = () => {}, onField = () => {} } = {}) {
   const stack = []
   let item = null
+  let index = 0
+  // Depth of the open item, where in it the last string began, and the key
+  // whose value comes next.
+  let depth = 0
+  let began = 0
+  let key = null
   let inString = false
   let escaped = false
   return text => {
@@ -52,14 +60,29 @@ export function createItemScanner() {
       if (inString) {
         if (escaped) escaped = false
         else if (char === '\\') escaped = true
-        else if (char === '"') inString = false
-      } else if (char === '"') inString = stack.length > 0
+        else if (char === '"') {
+          inString = false
+          if (item === null || stack.length !== depth) continue
+          const value = JSON.parse(item.slice(began))
+          if (key === null) key = value
+          else onField(key, value, index)
+        }
+      } else if (char === '"') {
+        inString = stack.length > 0
+        if (item !== null) began = item.length - 1
+      } else if (char === ',') { if (stack.length === depth) key = null }
       else if (char === '{' || char === '[') {
-        if (char === '{' && item === null && stack.at(-1) === '[') item = char
+        const starts = char === '{' && item === null && stack.at(-1) === '['
         stack.push(char)
+        if (starts) { item = char; depth = stack.length; key = null }
       } else if (char === '}' || char === ']') {
         stack.pop()
-        if (char === '}' && item !== null && stack.at(-1) === '[') { complete.push(JSON.parse(item)); item = null }
+        if (char === '}' && item !== null && stack.length === depth - 1) {
+          const whole = JSON.parse(item)
+          item = null
+          complete.push(whole)
+          onItem(whole, index++)
+        }
       }
     }
     return complete

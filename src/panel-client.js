@@ -2,7 +2,7 @@ import { QUESTION_LIMIT } from '../shared/interview.js'
 import { MAX_PANEL_QUESTIONS, PANEL_ANSWER_LIMIT } from '../shared/panel.js'
 import { TEXT_LIMIT } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
-import { callWorker, rateLimitError } from './persona-client.js'
+import { callWorker, dailyLimitError, rateLimitError } from './persona-client.js'
 
 const NOT_YET = 'Group interviews are not available yet. Please try again later.'
 const UNAVAILABLE = 'Nobody could answer just now. Please try again shortly.'
@@ -30,7 +30,7 @@ async function readPanel(response, signal, onText) {
         onText?.(data.index, texts[data.index])
       } else if (event === 'answered' && known(data.index)) {
         answers[data.index] = texts[data.index].trim().slice(0, PANEL_ANSWER_LIMIT) || null
-      } else if (event === 'error') throw failure(data.status, data.retryAfter)
+      } else if (event === 'error') throw dailyLimitError(data) ?? failure(data.status, data.retryAfter)
       else if (event === 'done') {
         if (!usable()) throw new Error(UNAVAILABLE)
         return answers

@@ -31,10 +31,12 @@ export function upstreamEvents(text, { size = 7, stopReason = 'end_turn', end = 
 }
 
 // Bytes are cut at an odd length on purpose: it lands inside characters.
-export function eventResponse(events, { chunk = 11, onCancel, hang = false } = {}) {
+export function eventResponse(events, { chunk = 11, onCancel, hang = false, signal } = {}) {
   const bytes = new TextEncoder().encode(events.map(event => `event: ${event.type}\r\ndata: ${JSON.stringify(event)}\r\n\r\n`).join(''))
   let offset = 0
   return new Response(new ReadableStream({
+    // As with a real fetch, aborting the request breaks off its body.
+    start(controller) { signal?.addEventListener('abort', () => controller.error(signal.reason)) },
     pull(controller) {
       if (offset < bytes.length) { controller.enqueue(bytes.slice(offset, offset + chunk)); offset += chunk }
       else if (!hang) controller.close()

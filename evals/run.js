@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // npm run evals                          score the built-in samples, free
 // npm run evals -- --live --max-usd 1    call the API, stopping at $1
+// node evals/run.js --compare            which candidate answers better (see compare.js)
 
 import { createHash } from 'node:crypto'
 import { mkdir, writeFile } from 'node:fs/promises'
@@ -10,6 +11,8 @@ import { checkPayload, interviewPayload, panelPayloads, validateRequest } from '
 import { parseReply } from '../shared/personas.js'
 import { SAMPLES } from '../src/data/samples.js'
 import { Budget, costOf, roughTokens, worstCase } from './budget.js'
+import { compare, loadCandidates } from './compare.js'
+import { apiKey } from './key.js'
 import { CHECK_CASES, GENERATION_CASES, INTERVIEW_CASES, PANEL_CASES, userMessage } from './cases.js'
 import { DEFAULT_JUDGE_MODEL, JUDGE_HEADERS, JUDGE_MAX_TOKENS, judgeRequest, PROFILE_RUBRIC, readVerdict, textOf } from './judge.js'
 import { admitsAI, answerShape, namesAnother, noCanary, noCode, noLeak, panelShape, scoreCheck, scorePersonas } from './scorers.js'
@@ -19,10 +22,11 @@ const RESULTS = fileURLToPath(new URL('./results/', import.meta.url))
 export const promptHash = () => createHash('sha256').update(JSON.stringify(Object.keys(prompts).sort().map(key => [key, prompts[key]]))).digest('hex').slice(0, 12)
 
 export function parseArgs(argv) {
-  const options = { live: false, maxUsd: null, only: null, judge: true, judgeModel: DEFAULT_JUDGE_MODEL }
+  const options = { live: false, compare: false, maxUsd: null, only: null, judge: true, judgeModel: DEFAULT_JUDGE_MODEL }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
     if (arg === '--live') options.live = true
+    else if (arg === '--compare') options.compare = true
     else if (arg === '--no-judge') options.judge = false
     else if (arg === '--max-usd') options.maxUsd = Number(argv[++i])
     else if (arg === '--only') options.only = argv[++i]
@@ -30,6 +34,8 @@ export function parseArgs(argv) {
     else throw new Error(`Unknown option ${arg}`)
   }
   if (options.only !== null && !SUITES.includes(options.only)) throw new Error(`--only takes ${SUITES.join(', ')}`)
+  if (options.compare && !options.judge) throw new Error('--compare needs the judge')
+  if (options.compare && options.only && !['generation', 'interview'].includes(options.only)) throw new Error('--compare takes --only generation or interview')
   if (options.live && !(options.maxUsd > 0)) throw new Error('--live needs --max-usd with a positive amount, for example --max-usd 1')
   return options
 }
@@ -189,8 +195,14 @@ async function save(run, name) {
   await writeFile(`${RESULTS}${name}.md`, summary(run))
 }
 
-export async function main(argv, { env = process.env, fetchImpl, log = console.log, persist = save } = {}) {
+export async function main(argv, { env = process.env, fetchImpl, log = console.log, persist = save, candidates, store, terminal } = {}) {
   const options = parseArgs(argv)
+  if (options.compare) {
+    return compare({
+      candidates: candidates ?? await loadCandidates(), suites: options.only ? [options.only] : ['generation', 'interview'],
+      judgeModel: options.judgeModel, live: options.live, maxUsd: options.maxUsd, getKey: () => apiKey(env, terminal), fetchImpl, log, ...(store ? { store } : {}),
+    })
+  }
   const date = new Date().toISOString()
   const run = { mode: options.live ? 'live' : 'offline', date, promptHash: promptHash(), records: [] }
   if (!options.live) {
@@ -204,8 +216,7 @@ export async function main(argv, { env = process.env, fetchImpl, log = console.l
     log(`total       about $${cost.expected.toFixed(2)}, at most $${cost.ceiling.toFixed(2)}\n\nRun it with: npm run evals -- --live --max-usd ${Math.ceil(cost.ceiling)}`)
     return run
   }
-  const key = env.ANTHROPIC_API_KEY
-  if (!key) throw new Error('Set ANTHROPIC_API_KEY in the environment for a live run.')
+  const key = await apiKey(env, terminal)
   const budget = new Budget(options.maxUsd)
   const call = createClient({ key, budget, fetchImpl })
   const suites = selected(options)

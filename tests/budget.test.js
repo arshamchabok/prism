@@ -45,7 +45,10 @@ test('an unusable budget is an error, and zero is an off switch', () => {
 
 test('prices match the published rates and the ceiling is above any real bill', () => {
   assert.equal(costOf('claude-sonnet-5', { input_tokens: 1e6, output_tokens: 1e6 }), 12e6)
-  assert.equal(costOf('claude-haiku-5-5', { input_tokens: 1e6, output_tokens: 1e6 }), 600000)
+  assert.equal(costOf('claude-haiku-5-5', { input_tokens: 1e5, output_tokens: 1e5 }), 60000)
+  assert.equal(costOf('claude-haiku-5-5', { input_tokens: 1e5, cache_read_input_tokens: 1, output_tokens: 1e5 }), 300001)
+  assert.equal(costOf('claude-sonnet-5-6', { input_tokens: 1e6, cache_read_input_tokens: 1e6, output_tokens: 1e6 }), 12.1e6)
+  assert.equal(costOf('claude-opus-5-6', { input_tokens: 1e6, cache_read_input_tokens: 1e6, output_tokens: 1e6 }), 24.2e6)
   assert.equal(costOf('claude-sonnet-5', { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1000, cache_creation_input_tokens: 1000 }), 2700)
   for (const usage of [undefined, {}, { input_tokens: 5 }, { input_tokens: '5', output_tokens: 1 }]) assert.equal(costOf('claude-sonnet-5', usage), null)
   assert.throws(() => costOf('unpriced-model', { input_tokens: 1, output_tokens: 1 }))

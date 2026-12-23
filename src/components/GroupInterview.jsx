@@ -33,7 +33,7 @@ export default function GroupInterview({ kind, personas, description }) {
     const key = reacting ? 'reactions' : 'answers'
     const history = rounds.filter(item => item !== round)
     setFailure(null)
-    setLive({ ...round, [key]: ['', '', ''], reacting })
+    setLive({ ...round, [key]: ['', '', ''], reacting, source: round })
     try {
       const result = await askPanel(
         { kind, personas, description, history, question: round.question, ...(reacting ? { answers: round.answers } : {}) },
@@ -66,7 +66,7 @@ export default function GroupInterview({ kind, personas, description }) {
   ])].join('\n\n') + '\n'
 
   // Newest first, so an answer appears next to the question that asked for it.
-  const settled = rounds.filter(round => !(live?.reacting && live.question === round.question))
+  const settled = rounds.filter(round => live?.source !== round)
   return (
     <div className="group">
       {left > 0 ? (
