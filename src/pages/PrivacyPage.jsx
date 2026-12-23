@@ -7,7 +7,7 @@ const GLANCE = [
   ['No account', 'Prism asks for no sign-in, no email, and no payment details.'],
   ['Nothing stored by Prism', 'Inputs and results live in page memory until you reset, navigate away, or reload.'],
   ['No trackers', 'No analytics, no advertising, no third-party scripts. Fonts and images ship with the site.'],
-  ['Three processors', 'GitHub Pages serves the page, Cloudflare handles requests, Anthropic writes the profiles and interview answers.'],
+  ['Three processors', 'GitHub Pages serves the page, Cloudflare handles requests, Anthropic writes the profiles, interview answers and reality checks.'],
 ]
 
 const CONTENTS = [
@@ -15,6 +15,7 @@ const CONTENTS = [
   ['sent', 'What gets sent'],
   ['images', 'Images and URLs'],
   ['interviews', 'Interviews'],
+  ['check', 'Reality check'],
   ['sharing', 'Samples and share links'],
   ['storage', 'Storage and retention'],
   ['providers', 'Who processes it'],
@@ -57,8 +58,8 @@ export default function PrivacyPage() {
             <section className="doc-section" id="sent">
               <h2>What gets sent</h2>
               <p>
-                Your input does not leave your browser until you press Generate, Generate again, or ask a profile a
-                question. When you generate, Prism sends your description, the fitness goal if you picked one, and any attached image
+                Your input does not leave your browser until you press Generate or Generate again, ask a question, ask
+                profiles to respond to each other, or check a profile against your notes. When you generate, Prism sends your description, the fitness goal if you picked one, and any attached image
                 or URL to a Cloudflare Worker, which forwards
                 the request to Anthropic’s API. Only submit material you are comfortable sharing with those two
                 services.
@@ -93,8 +94,29 @@ export default function PrivacyPage() {
                 the profile may describe what was in it. This applies to sample and shared profiles too.
               </p>
               <p>
+                A group interview sends all three profiles, the description, every earlier group question with its
+                answers and reactions, and the new question. It becomes three separate requests to Anthropic, one for
+                each profile.
+              </p>
+              <p>
                 Answers are written by AI, are not checked before you see them, and can be wrong. Conversations stay in
                 page memory and are gone when you leave the results or reload. Prism stores and logs none of it.
+              </p>
+            </section>
+
+            <section className="doc-section" id="check">
+              <h2>Reality check</h2>
+              <p>
+                When you check a profile, the notes you pasted and that profile go through the Cloudflare Worker to
+                Anthropic. Your business description is not sent. Notes from a real conversation can identify a real
+                person: take out names, employers and contact details first, and only paste what you have permission to
+                share.
+              </p>
+              <p>
+                Prism does not store or log the notes or the result; they stay in page memory until you leave the
+                results or reload. The AI is told not to repeat names outside direct quotes, but that is not guaranteed.
+                A quote is only shown if those words are in your notes, which does not mean the conclusion drawn from
+                them is right.
               </p>
             </section>
 
@@ -116,8 +138,9 @@ export default function PrivacyPage() {
             <section className="doc-section" id="storage">
               <h2>Storage and retention</h2>
               <p>
-                Prism’s own code writes nothing to a database, a cookie, or browser storage, and does not log the
-                contents of your input or results. They stay in page memory until you reset the tool, leave it, or
+                Prism’s own code puts nothing about you or your input in a database, a cookie, or browser storage, and
+                does not log the contents of your input or results. The one thing the Worker stores is a running total
+                for the daily spending limit: a date and an amount. Your input and results stay in page memory until you reset the tool, leave it, or
                 reload. A PDF export is generated on your device and lives wherever you save it. Text is put on your
                 clipboard only when you press a copy button, and Prism never reads your clipboard on its own.
               </p>
@@ -142,8 +165,10 @@ export default function PrivacyPage() {
               <h2>Rate limits and abuse</h2>
               <p>
                 Prism is a public, anonymous service, so requests are limited. Generation allows five per IP address
-                per minute and thirty per minute per Cloudflare location; interview questions allow ten and sixty. Those are abuse mitigations rather than a billing cap, and
-                the counters are eventually consistent. If you hit one, the tool tells you to wait a minute.
+                per minute and thirty per minute per Cloudflare location; interview questions allow ten and sixty, group
+                questions six and thirty, and reality checks four and twenty. There is also one daily spending limit for
+                everyone; once it is used up, the AI features stop until 00:00 UTC. The per-minute counters are
+                approximate. If you hit one, the tool tells you to wait a minute.
               </p>
             </section>
 

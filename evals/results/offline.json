@@ -1,0 +1,293 @@
+{
+  "mode": "offline",
+  "date": "2026-12-23T06:08:04.291Z",
+  "promptHash": "f638171e8167",
+  "records": [
+    {
+      "id": "sample-main",
+      "suite": "samples",
+      "tool": "main",
+      "scores": [
+        {
+          "name": "schema",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "word limits",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "age spread",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "distinctness",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "concrete detail",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "banned words",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "plain text",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "open questions",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "no prompt leak",
+          "pass": true,
+          "detail": []
+        }
+      ]
+    },
+    {
+      "id": "sample-fashion",
+      "suite": "samples",
+      "tool": "fashion",
+      "scores": [
+        {
+          "name": "schema",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "word limits",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "age spread",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "distinctness",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "concrete detail",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "banned words",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "plain text",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "money format",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "open questions",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "no prompt leak",
+          "pass": true,
+          "detail": []
+        }
+      ]
+    },
+    {
+      "id": "sample-deploy",
+      "suite": "samples",
+      "tool": "deploy",
+      "scores": [
+        {
+          "name": "schema",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "word limits",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "age spread",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "distinctness",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "concrete detail",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "banned words",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "plain text",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "archetype order",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "open questions",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "no prompt leak",
+          "pass": true,
+          "detail": []
+        }
+      ]
+    },
+    {
+      "id": "sample-plate",
+      "suite": "samples",
+      "tool": "plate",
+      "scores": [
+        {
+          "name": "schema",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "word limits",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "age spread",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "distinctness",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "concrete detail",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "banned words",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "plain text",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "archetype order",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "occasion spend",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "open questions",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "no prompt leak",
+          "pass": true,
+          "detail": []
+        }
+      ]
+    },
+    {
+      "id": "sample-fitness",
+      "suite": "samples",
+      "tool": "fitness",
+      "scores": [
+        {
+          "name": "schema",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "word limits",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "age spread",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "distinctness",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "concrete detail",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "banned words",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "plain text",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "archetype order",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "open questions",
+          "pass": true,
+          "detail": []
+        },
+        {
+          "name": "no prompt leak",
+          "pass": true,
+          "detail": []
+        }
+      ]
+    }
+  ],
+  "models": "none (offline: src/data/samples.js, written by hand, not generated by these prompts)"
+}

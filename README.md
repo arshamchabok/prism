@@ -4,6 +4,10 @@
 
 **[Try it live](https://arshamchabok.github.io/prism/)**: every tool has a finished example that opens without an AI request.
 
+![Prism in use](docs/demo.gif)
+
+*A recording of the real interface using the built-in example. The AI replies in it are scripted.*
+
 ![Prism home screen](docs/home.png)
 
 Prism is a React app for rehearsing customer research. From one short description it writes three deliberately different fictional customers, each with three interview questions designed to prove the profile wrong. Five tools cover general products, fashion, B2B software, restaurants and fitness. The profiles are hypotheses to test with real people, not research.
@@ -16,6 +20,8 @@ Prism is a React app for rehearsing customer research. From one short descriptio
 
 - **Streaming results:** each profile appears as soon as it is written.
 - **Interviews:** ask a profile up to eight questions and it answers in character.
+- **Group interview:** put one question to all three, then let them respond to each other.
+- **Reality check:** paste notes from a real interview and see which of a profile's claims they support, contradict or never touch.
 - **Share links:** the whole result travels inside the URL, with no database.
 - **Take it with you:** compare view, copy as Markdown, PDF export, edit and re-run.
 
@@ -26,6 +32,10 @@ Prism is a React app for rehearsing customer research. From one short descriptio
 - **The browser cannot steer the model.** It names a tool and sends bounded data. The Worker owns the model, prompt, token ceiling and tuning, and rejects any other key.
 - **Share links are treated as hostile input.** [`src/utils/shareLink.js`](src/utils/shareLink.js) compresses a result with `CompressionStream`; decoding caps the encoded length, caps the inflated size while reading (zip bombs), and runs the profiles through the same validator.
 - **Interview history is data, not turns.** Earlier answers are held by the browser, so they arrive as JSON inside one user message rather than being replayed as assistant turns that a visitor could forge.
+- **Quotes are checked, not trusted.** The reality check only marks a claim supported or contradicted if its quote is found in the pasted notes ([`shared/check.js`](shared/check.js)); otherwise it becomes untested. That proves the words are there, not that the verdict is right.
+- **Three voices, three requests.** In a group interview each person is a separate model call that sees only its own full profile, so nobody writes anyone else's lines.
+- **A daily spending cap.** A Durable Object reserves the most a request could cost before calling Anthropic, then corrects it to the billed usage ([`shared/budget.js`](shared/budget.js)). If the ledger is missing or broken, no AI request is made.
+- **The AI is evaluated, not just mocked.** An [eval suite](#evaluating-the-ai) scores replies against the prompts' own rules and tries to talk the model out of its role.
 - **Privacy by construction.** No accounts, analytics, cookies or browser storage. Images are re-encoded in the browser to strip metadata, URL query strings are removed, and the production build ships a Content Security Policy.
 - **Light where it can be.** The PDF library and menu assets load only when used, the WebGL background is capped at 30fps and recovers from context loss, and reduced-motion preferences are honoured.
 
@@ -39,12 +49,18 @@ flowchart LR
     Samples[Built-in examples] --> UI
   end
   subgraph Worker["Cloudflare Worker"]
-    Limits[Origin check and rate limits] --> Generate["POST /"]
-    Limits --> Interview["POST /interview"]
+    Limits[Origin check, rate limits, daily cap] --> Generate["POST /"]
+    Limits --> Interview["POST /interview and /panel"]
+    Limits --> Check["POST /check"]
+    Limits <--> Ledger[("Durable Object: date and amount")]
     Generate --> V2[Scanner and validator]
+    Check --> Quotes[Quote verifier]
   end
   UI -- "tool + description or image" --> Limits
-  UI -- "profile + history + question" --> Limits
+  UI -- "profiles + history + question" --> Limits
+  UI -- "profile + interview notes" --> Limits
+  Check --> Sonnet
+  Quotes -- findings --> UI
   Generate --> Sonnet[Claude Sonnet]
   Interview --> Haiku[Claude Haiku]
   Sonnet -- stream --> V2
@@ -61,7 +77,9 @@ flowchart LR
 | Stateless interviews | The Worker keeps no sessions | The profile and history are sent every turn; the eight-question cap is checked against that history, so starting over resets it |
 | A larger model to generate, a smaller one to interview | Profiles need the quality; short answers in character do not need the same price | Two prompts and two cost profiles to maintain |
 | Interview answers stream unchecked | Text is useful as it arrives | They are not validated for content, so the UI labels them as AI-generated and renders them as plain text |
-| Rate limits instead of sign-in | Anyone can try it | Approximate, per Cloudflare location; not a spending cap |
+| Rate limits instead of sign-in | Anyone can try it | Approximate, per Cloudflare location |
+| One global daily cap | Bounds what a public demo can cost | When it is used up, AI features stop for everyone until 00:00 UTC |
+| Verify quotes in code | A model cannot put words in a customer's mouth | A right verdict with a paraphrased quote is shown as untested |
 | Hash routing | Deep links work on GitHub Pages with no server rewrites | `#` in every URL |
 
 ## Testing
@@ -74,9 +92,32 @@ npm run worker:check
 npm audit
 ```
 
-Unit tests cover validation, the event reader at every possible chunk split, the item scanner, Worker limits and failure paths, share-link abuse cases and the built-in examples. Browser tests cover all five tools, streaming, interviews, share links, errors and cancellation, image validation, mobile layouts, keyboard navigation, PDF downloads and WCAG 2.1 AA checks with axe. AI responses are mocked, so tests send nothing to Anthropic. Pushing `main` publishes only after unit tests, the build and browser tests pass.
+Unit tests cover validation, the event reader at every possible chunk split, the item scanner, Worker limits and failure paths, share-link abuse cases, the built-in examples, quote verification, the spending cap and every eval scorer. Browser tests cover all five tools, streaming, interviews, share links, errors and cancellation, image validation, mobile layouts, keyboard navigation, PDF downloads and WCAG 2.1 AA checks with axe. AI responses are mocked, so tests send nothing to Anthropic. Pushing `main` publishes only after unit tests, the build and browser tests pass.
 
 Browser tests use installed Microsoft Edge on Windows and Playwright Chromium elsewhere (`npx playwright install --with-deps chromium` on Linux).
+
+## Evaluating the AI
+
+Unit tests prove the code handles a reply. The eval suite in [`evals/`](evals) asks whether the replies are any good, and whether a visitor can talk the model out of its role.
+
+- **The prompt's rules, checked by code** ([`evals/scorers.js`](evals/scorers.js)): schema, word limits, age spread, vocabulary overlap between the three people, concrete details, banned marketing and hedging words, archetype order, and open rather than yes/no interview questions.
+- **Fixed cases** ([`evals/cases.js`](evals/cases.js)): descriptions across all five tools, including thin, vague, non-English and hostile ones.
+- **Prompt attacks on interviews:** instruction overrides, a fake developer message, forged history, requests for code or essays, prompt extraction, and instructions planted in a shared profile or in another participant's answer.
+- **Group interview and reality check:** replies that stay in their own voice and react to each other, verbatim quotes, expected verdicts on notes written to support, contradict or miss the profile, and names kept out of everything but quotes.
+- **A model as judge only where code cannot decide,** against a written rubric, with its reason stored next to the verdict.
+
+Requests are built by the Worker's own functions, so the evals exercise the real prompts and models. Each result records the models, a hash of the prompts and the date.
+
+```sh
+npm run evals                                # free: scores the built-in samples and estimates a live run
+npm run evals -- --live --max-usd 5          # calls the API with ANTHROPIC_API_KEY from the environment
+```
+
+Options: `--only generation`, `interview`, `panel` or `check`, `--no-judge`, and `--judge-model <id>`. Before each call the runner checks that even the most expensive possible reply stays within `--max-usd`, and stops if not. Results are written to `evals/results/` as JSON and Markdown.
+
+Live runs call Anthropic directly, so the Worker's daily cap does not cover them.
+
+No live results are published here yet. The concrete-detail and vocabulary-overlap checks are rough proxies, and a judge's verdict is one model's opinion: read the replies before trusting a score.
 
 ## Local development
 
@@ -95,32 +136,32 @@ The frontend runs at `http://localhost:3000`. For local generation, copy `.env.e
 
 Pushing `main` runs `.github/workflows/deploy.yml` and publishes the frontend. It uses the existing Worker endpoint unless `VITE_API_URL` is supplied during the build.
 
-**The API Worker is deployed separately: deploy it whenever `worker.js`, `wrangler.toml` or `shared/` changes.** Interviews need the current Worker; against an older one the site says they are not available yet, and generation still works. Log in with `npx wrangler login`, set the secret with `npx wrangler secret put ANTHROPIC_API_KEY`, then run:
+**The API Worker is deployed separately: deploy it whenever `worker.js`, `spend-ledger.js`, `wrangler.toml` or `shared/` changes.** Interviews, group interviews and reality checks need the current Worker; against an older one the site says they are not available yet, and generation still works. Log in with `npx wrangler login`, set the secret with `npx wrangler secret put ANTHROPIC_API_KEY`, then run:
 
 ```sh
 npm run worker:check
 npm run worker:deploy
 ```
 
-`wrangler.toml` includes the four rate-limiter bindings. Each endpoint refuses to run if its bindings or the API key are missing. Production accepts only `https://arshamchabok.github.io`; other frontend hosts need a comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`.
+`wrangler.toml` includes the eight rate-limiter bindings, the spend ledger and `DAILY_BUDGET_USD` (US dollars per UTC day, default 2.00; `0` switches AI off). Each endpoint refuses to run if its bindings, the ledger or the API key are missing. The first deploy with the ledger creates its Durable Object, and Cloudflare does not allow rolling back to a version from before it. Production accepts only `https://arshamchabok.github.io`; other frontend hosts need a comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`.
 
 ## API and model cost
 
-| | `POST /` | `POST /interview` |
-| --- | --- | --- |
-| Request | `{ tool, messages: [one user message] }` | `{ tool, persona, description, history, question }` |
-| Reply | JSON, or events `persona`, `done`, `error` with `Accept: text/event-stream` | Events `text`, `done`, `error` only |
-| Model | `claude-sonnet-5` | `claude-haiku-5-5` |
-| Output cap | 3,400 to 4,400 tokens by tool | 320 tokens |
-| Limits per minute | 5 per IP, 30 overall | 10 per IP, 60 overall |
+| Endpoint | Request | Reply | Model and output cap | Per minute (IP, overall) |
+| --- | --- | --- | --- | --- |
+| `POST /` | `{ tool, messages: [one user message] }` | JSON, or a stream of profiles | `claude-sonnet-5`, 3,400 to 4,400 tokens | 5, 30 |
+| `POST /interview` | `{ tool, persona, description, history, question }` | Stream | `claude-haiku-5-5`, 320 tokens | 10, 60 |
+| `POST /panel` | `{ tool, personas, description, history, question, answers? }` | Stream | `claude-haiku-5-5`, three calls of 240 tokens | 6, 30 |
+| `POST /check` | `{ tool, persona, notes }` | JSON | `claude-sonnet-5`, 1,800 tokens | 4, 20 |
 
-Interview input is capped too: 8 questions, 300 characters per question, 2,000 per earlier answer, 800 for the description, 6,000 for the profile and 64 KB for the body.
+Input is capped too. Interviews allow 8 questions and group interviews 5 (counted from the history sent, so starting over resets them), with 300 characters per question and 6,000 per profile. Reality check notes are 20 to 6,000 characters.
 
-Cost is controlled by disabling thinking on both endpoints, capping output, and holding generation to a JSON schema so a paid reply is less likely to be lost to broken JSON. The generation system prompt carries a `cache_control` breakpoint, which only takes effect on prompts long enough to be cached. If Anthropic rejects an optional tuning field, the Worker retries once without it. These measures shape cost but do not cap it: set a spend limit in the Anthropic console too.
+Cost is controlled by disabling thinking, capping output, and holding generation to a JSON schema so a paid reply is less likely to be lost to broken JSON. The generation system prompt carries a `cache_control` breakpoint, which only takes effect on prompts long enough to be cached. If Anthropic rejects an optional tuning field, the Worker retries once without it. The daily cap bounds what goes through this Worker; set a spend limit in the Anthropic console as well.
 
 ## Privacy and operational limits
 
-- Inputs, results and conversations stay in page memory; application code does not persist or log them. Generation and interviews go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key.
+- Inputs, results, conversations and pasted notes stay in page memory; application code does not persist or log them. The spend ledger stores only a date and an amount. Generation, interviews and reality checks go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key.
+- Reality check notes may describe a real person. Remove names and contact details, and have permission to share them. The model is told not to repeat names outside quotes, which is not a guarantee.
 - A share link contains the description and profiles, compressed but not encrypted.
 - Uploaded images are limited to 4 MB, resized to a maximum edge of 1568 pixels and re-encoded. Visible private information remains visible. File names are not sent. Optional URLs are never fetched; queries and fragments are removed and embedded credentials rejected.
 - CORS is not authentication. This is a public, anonymous service, and a higher-traffic release may need authenticated quotas or bot verification. See [Cloudflare's rate-limit documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).

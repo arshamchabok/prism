@@ -4,11 +4,11 @@ import worker from '../worker.js'
 import { MAX_TOKENS, PROMPTS } from '../shared/prompts.js'
 import { validatePersonas } from '../shared/personas.js'
 import { responseSchema } from '../shared/schema.js'
-import { apiResponse, personas } from './fixtures.js'
+import { apiResponse, personas, workerEnv } from './fixtures.js'
 
 const origin = 'https://arshamchabok.github.io'
 const payload = kind => ({ tool: kind, messages: [{ role: 'user', content: 'A service for busy families' }] })
-const env = () => ({ ANTHROPIC_API_KEY: 'test-secret', PER_IP_LIMITER: { limit: async () => ({ success: true }) }, GLOBAL_LIMITER: { limit: async () => ({ success: true }) } })
+const env = workerEnv
 const request = (body = payload('main'), headers = {}, method = 'POST', path = '/') => new Request(`https://worker.example${path}`, { method, headers: { Origin: origin, 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.1', ...headers }, ...(method === 'POST' ? { body: typeof body === 'string' ? body : JSON.stringify(body) } : {}) })
 
 test('rejects other origins, missing origins, unknown routes, and unsupported methods', async () => {

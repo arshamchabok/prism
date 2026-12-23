@@ -170,7 +170,7 @@ export const SAMPLES = {
         quote: 'My doctor said the words bone density and I nodded like I knew what to do. I have never touched a barbell and I am not wearing those shorts.',
         goals: ['Deadlift her own bodyweight by next spring', 'Get off the floor without using the coffee table', 'Show a better scan at her two-year check'],
         messagingHook: 'Six people, no mirrors to perform for, and your first session is learning to pick up a broomstick well. Wear whatever you garden in.',
-        interviewQuestions: ['What was the last thing your body stopped you doing, and what did you do about it?', 'Have you joined or paid for any exercise before? Tell me how it ended.', 'Who have you asked about getting stronger, and what did they point you to?'],
+        interviewQuestions: ['What was the last thing your body stopped you doing, and what did you do about it?', 'Tell me about the last exercise class or gym you paid for. How did it end?', 'Who have you asked about getting stronger, and what did they point you to?'],
       },
       {
         name: 'Jordan Mbatha', age: 29, jobTitle: 'Union electrician', location: 'Puyallup, Washington',

@@ -12,19 +12,42 @@ export function parseRetryAfter(value, now = Date.now()) {
   return seconds > 0 ? Math.min(seconds, 600) : undefined
 }
 
-export function rateLimitError(response) {
+export function rateLimitError(retryAfter) {
   const error = new Error('Too many requests. Please wait a minute and try again.')
-  const retryAfter = parseRetryAfter(response.headers.get('Retry-After'))
   if (retryAfter) error.retryAfter = retryAfter
   return error
 }
 
-export const apiUrl = path => path === '/' ? API_URL : new URL(path, API_URL).href
+// The whole site's daily allowance is spent. A short retry cannot help, so this
+// carries the reset time instead of `retryAfter`. Null for any other 503.
+async function dailyLimitError(response) {
+  let details
+  try { details = (await response.json())?.error } catch { return null }
+  if (details?.code !== 'daily_limit') return null
+  const error = new Error('Prism has used up today’s AI allowance. It resets at 00:00 UTC, so please come back then.')
+  error.dailyLimit = true
+  const resetAt = new Date(details.resetAt)
+  if (!Number.isNaN(resetAt.getTime())) error.resetAt = resetAt
+  return error
+}
+
+const apiUrl = path => path === '/' ? API_URL : new URL(path, API_URL).href
+
+// An older Worker answers the browser's preflight for a new endpoint with a 404,
+// which reaches this code only as a failed connection. A plain GET needs no
+// preflight, so its status can be read.
+async function lacksEndpoint(path, signal) {
+  try {
+    const response = await fetch(apiUrl(path), { credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal })
+    return response.status === 404
+  } catch { return false }
+}
 
 // One request to the Worker with the shared time limit and cancellation, which
 // both keep applying while `read` consumes the body. `lost` is what to say if
-// the connection drops after the reply has begun.
-export async function callWorker(path, body, { signal, stream, lost, read }) {
+// the connection drops after the reply has begun, and `notYet` what to say if
+// the Worker is older than the feature.
+export async function callWorker(path, body, { signal, stream, lost, notYet, read }) {
   const controller = new AbortController()
   const abort = () => controller.abort()
   signal?.addEventListener('abort', abort, { once: true })
@@ -40,8 +63,15 @@ export async function callWorker(path, body, { signal, stream, lost, read }) {
         body: JSON.stringify(body),
       })
     } catch (error) {
-      if (error instanceof TypeError) throw Object.assign(new Error('Could not connect. Check your connection and try again.'), { offline: true })
-      throw error
+      if (!(error instanceof TypeError)) throw error
+      if (notYet && await lacksEndpoint(path, controller.signal)) throw new Error(notYet)
+      throw new Error('Could not connect. Check your connection and try again.')
+    }
+    if (notYet && response.status === 404) throw new Error(notYet)
+    if (response.status === 429) throw rateLimitError(parseRetryAfter(response.headers.get('Retry-After')))
+    if (response.status === 503) {
+      const spent = await dailyLimitError(response)
+      if (spent) throw spent
     }
     try { return await read(response) }
     catch (error) {
@@ -69,7 +99,6 @@ function failure(status) {
 const LOST = 'The connection was lost before the profiles were finished. Please try again.'
 
 async function readPersonas(response, kind, onPersona) {
-  if (response.status === 429) throw rateLimitError(response)
   if (!response.ok) throw failure(response.status)
   if (!isEventStream(response.headers.get('Content-Type'))) {
     const personas = parsePersonas(await response.json(), kind)

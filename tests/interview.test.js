@@ -6,11 +6,10 @@ import { ANSWER_LIMIT, MAX_QUESTIONS, QUESTION_LIMIT, validateInterview } from '
 import { validatePersonas } from '../shared/personas.js'
 import { INTERVIEW_PROMPT } from '../shared/prompts.js'
 import { createItemScanner, readEvents, sseEvent } from '../shared/sse.js'
-import { apiResponse, eventResponse, personas, upstreamEvents } from './fixtures.js'
+import { apiResponse, eventResponse, personas, upstreamEvents, workerEnv } from './fixtures.js'
 
 const origin = 'https://arshamchabok.github.io'
-const ok = { limit: async () => ({ success: true }) }
-const env = (extra = {}) => ({ ANTHROPIC_API_KEY: 'test-secret', PER_IP_LIMITER: ok, GLOBAL_LIMITER: ok, INTERVIEW_IP_LIMITER: ok, INTERVIEW_GLOBAL_LIMITER: ok, ...extra })
+const env = workerEnv
 const persona = validatePersonas(personas('main'), 'main')[0]
 const interview = (extra = {}) => ({ tool: 'main', persona, description: 'A service for busy families', history: [], question: 'What did you last pay for?', ...extra })
 const generation = { tool: 'main', messages: [{ role: 'user', content: 'A service for busy families' }] }

@@ -1,3 +1,5 @@
+import { reserve, settle } from '../shared/budget.js'
+
 export function personas(kind) {
   return [0, 1, 2].map(index => ({
     name: ['Alex Rivera', 'Samira Haddad', 'Renée Müller'][index], age: 28 + index * 12,
@@ -22,9 +24,9 @@ export const apiResponse = kind => ({ content: [{ type: 'text', text: JSON.strin
 // Anthropic's stream for a given reply text, cut into pieces of `size`
 // characters so that keys, escapes and numbers get split.
 export function upstreamEvents(text, { size = 7, stopReason = 'end_turn', end = true } = {}) {
-  const events = [{ type: 'message_start', message: { role: 'assistant', content: [] } }, { type: 'ping' }]
+  const events = [{ type: 'message_start', message: { role: 'assistant', content: [], usage: { input_tokens: 1000, output_tokens: 1 } } }, { type: 'ping' }]
   for (let i = 0; i < text.length; i += size) events.push({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: text.slice(i, i + size) } })
-  if (end) events.push({ type: 'message_delta', delta: { stop_reason: stopReason } }, { type: 'message_stop' })
+  if (end) events.push({ type: 'message_delta', delta: { stop_reason: stopReason }, usage: { output_tokens: 200 } }, { type: 'message_stop' })
   return events
 }
 
@@ -40,4 +42,33 @@ export function eventResponse(events, { chunk = 11, onCancel, hang = false } = {
     },
     cancel() { onCancel?.() },
   }), { headers: { 'Content-Type': 'text/event-stream; charset=utf-8' } })
+}
+
+// The spending ledger as the Worker sees it: the real budget code over a Map in
+// place of a Durable Object's storage. `spent()` is in micro-dollars.
+export function fakeLedger(budget = '2.00') {
+  const store = new Map()
+  const kv = { get: key => store.get(key), put: (key, value) => { store.set(key, value) } }
+  const object = { reserve: async amount => reserve(kv, amount, budget), settle: async (day, difference) => settle(kv, day, difference) }
+  return { getByName: () => object, spent: () => store.get('today')?.spent ?? 0 }
+}
+
+export const allow = { limit: async () => ({ success: true }) }
+export const deny = { limit: async () => ({ success: false }) }
+export const workerEnv = (extra = {}) => ({
+  ANTHROPIC_API_KEY: 'test-secret', SPEND_LEDGER: fakeLedger(),
+  ...Object.fromEntries(['PER_IP', 'GLOBAL', 'INTERVIEW_IP', 'INTERVIEW_GLOBAL', 'PANEL_IP', 'PANEL_GLOBAL', 'CHECK_IP', 'CHECK_GLOBAL'].map(name => [`${name}_LIMITER`, { ...allow }])),
+  ...extra,
+})
+
+export const post = (path, body, headers = {}, signal) => new Request(`https://worker.example${path}`, {
+  method: 'POST', signal,
+  headers: { Origin: 'https://arshamchabok.github.io', 'Content-Type': 'application/json', 'CF-Connecting-IP': '192.0.2.1', Accept: 'text/event-stream', ...headers },
+  body: typeof body === 'string' ? body : JSON.stringify(body),
+})
+
+// Browser modules read import.meta.env, which only Vite provides.
+export async function viteModules(name) {
+  const { createServer } = await import('vite')
+  return createServer({ configFile: false, envFile: false, logLevel: 'error', appType: 'custom', cacheDir: `.tmp/vite-test-${name}`, optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, ws: false, hmr: false, watch: null } })
 }

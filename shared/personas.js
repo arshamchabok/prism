@@ -58,13 +58,17 @@ export function validatePersonas(value, kind) {
   return value.map(persona => validatePersona(persona, kind))
 }
 
-export function parsePersonas(data, kind) {
+// The JSON value in an Anthropic reply, or an error a visitor can read.
+export function parseReply(data) {
   if (data?.stop_reason === 'max_tokens') throw new Error('The AI response was cut short. Please try again.')
   if (data?.stop_reason === 'refusal') throw new Error('The AI declined to write profiles for this description. Please reword it and try again.')
   const raw = Array.isArray(data?.content) ? data.content.filter(block => block.type === 'text').map(block => block.text).join('\n') : ''
-  let value
-  try { value = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) }
+  try { return JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '')) }
   catch { throw new Error('The AI returned unreadable profiles. Please try again.') }
+}
+
+export function parsePersonas(data, kind) {
+  const value = parseReply(data)
   // Structured outputs wrap the array in an object; the Worker unwraps it for the browser.
   return validatePersonas(Array.isArray(value) ? value : value?.personas, kind)
 }

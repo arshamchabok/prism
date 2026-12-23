@@ -3,6 +3,7 @@
 //
 // The API cannot express "exactly 3" (minItems accepts only 0 or 1), so counts
 // stay with the prompt and validatePersonas.
+import { VERDICTS } from './check.js'
 import { CHOICES, COMMON, FIELDS, LISTS } from './personas.js'
 
 const string = { type: 'string' }
@@ -29,4 +30,16 @@ export function responseSchema(kind, hasImage = false) {
     required: ['personas'],
     additionalProperties: false,
   }
+}
+
+const finding = { claim: string, verdict: { type: 'string', enum: VERDICTS }, quote: string, note: string }
+
+export const CHECK_SCHEMA = {
+  type: 'object',
+  properties: {
+    findings: { type: 'array', minItems: 1, items: { type: 'object', properties: finding, required: Object.keys(finding), additionalProperties: false } },
+    nextQuestions: list,
+  },
+  required: ['findings', 'nextQuestions'],
+  additionalProperties: false,
 }

@@ -7,7 +7,9 @@ import FitnessPersonaCard from './FitnessPersonaCard.jsx'
 import CompareTable from './CompareTable.jsx'
 import CopyButton from './CopyButton.jsx'
 import ErrorNotice from './ErrorNotice.jsx'
+import GroupInterview from './GroupInterview.jsx'
 import Interview from './Interview.jsx'
+import RealityCheck from './RealityCheck.jsx'
 import Spectrum from './Spectrum.jsx'
 import { profilesToMarkdown } from '../utils/profileText.js'
 import { encodeShare } from '../utils/shareLink.js'
@@ -20,6 +22,7 @@ const VIEWS = {
   plate: { Card: PlatePersonaCard, title: 'Your dining personas' },
   fitness: { Card: FitnessPersonaCard, title: 'Your fitness personas' },
 }
+const TABS = [['profiles', 'Profiles'], ['compare', 'Compare'], ['group', 'Ask all three'], ['check', 'Reality check']]
 const NOTE = 'These are AI-generated hypotheses, not research. Test them in a real customer conversation before you build or spend against them.'
 
 /** Three profiles and everything you can do with them. While `pending`, it
@@ -27,7 +30,10 @@ const NOTE = 'These are AI-generated hypotheses, not research. Test them in a re
 export default function ResultsView({ kind, personas, description, pending = false, note = NOTE, error, retryAt, actions, title }) {
   const { Card, title: ownTitle } = VIEWS[kind]
   const [openCard, setOpenCard] = useState(-1)
-  const [comparing, setComparing] = useState(false)
+  const [tab, setTab] = useState('profiles')
+  // A conversation keeps going, and keeps its place, while you look elsewhere.
+  const [visited, setVisited] = useState({})
+  const show = next => { setTab(next); setVisited(all => ({ ...all, [next]: true })) }
   const [exportError, setExportError] = useState('')
   const [exporting, setExporting] = useState(false)
   const [guest, setGuest] = useState(-1)
@@ -67,12 +73,14 @@ export default function ResultsView({ kind, personas, description, pending = fal
         <p className="results-note" role={pending ? 'status' : undefined}>{pending ? `${personas.length} of 3 people written…` : note}</p>
         {!pending && (
           <div className="view-switch" role="group" aria-label="View">
-            <button type="button" aria-pressed={!comparing} onClick={() => setComparing(false)}>Profiles</button>
-            <button type="button" aria-pressed={comparing} onClick={() => setComparing(true)}>Compare</button>
+            {TABS.map(([id, label]) => <button type="button" key={id} aria-pressed={tab === id} onClick={() => show(id)}>{label}</button>)}
           </div>
         )}
       </div>
-      {comparing ? <CompareTable personas={personas} kind={kind} /> : <>
+      {tab === 'compare' && <CompareTable personas={personas} kind={kind} />}
+      {visited.group && <div hidden={tab !== 'group'}><GroupInterview kind={kind} personas={personas} description={description} /></div>}
+      {visited.check && <div hidden={tab !== 'check'}><RealityCheck kind={kind} personas={personas} /></div>}
+      {tab === 'profiles' && <>
         {openCard < 0 && <Spectrum arrived={personas.length} />}
         <div className={`personas-grid${openCard >= 0 ? ' has-open' : ''}`}>
           {personas.map((persona, index) => {
@@ -105,7 +113,7 @@ export default function ResultsView({ kind, personas, description, pending = fal
           ))}
         </div>
       </>}
-      {!pending && (
+      {!pending && ['profiles', 'compare'].includes(tab) && (
         <div className="generation-actions">
           <CopyButton className="download-pdf-btn" text={shareLink} label="Copy share link">Copy share link</CopyButton>
           <CopyButton className="download-pdf-btn" text={() => profilesToMarkdown(personas, kind, description)} label="Copy all as text">Copy all as text</CopyButton>
