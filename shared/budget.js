@@ -1,5 +1,6 @@
-// The daily spending cap. Rate limits are per Cloudflare location and reset
-// every minute, so they slow abuse without bounding the bill. This does.
+// The spending caps: per day, per month, and per visitor per day. Rate limits are
+// per Cloudflare location and reset every minute, so they slow abuse without
+// bounding the bill. These do.
 //
 // The most a request could cost is reserved before Anthropic is called, and
 // corrected to what was actually billed afterwards. A request whose real cost
@@ -55,6 +56,7 @@ export function costOf(model, usage) {
 
 const dayOf = now => new Date(now).toISOString().slice(0, 10)
 const resetOf = day => new Date(Date.parse(day) + 86400000).toISOString()
+const monthEnd = month => { const [year, number] = month.split('-').map(Number); return new Date(Date.UTC(year, number, 1)).toISOString() }
 
 // Clocks can step back a little. Just after midnight that would look like a
 // change of day and wipe the new total, so a day that has begun stays begun.
@@ -64,64 +66,110 @@ const currentDay = (today, now) => {
   return ahead > 0 && ahead <= CLOCK_DRIFT ? today.day : dayOf(now)
 }
 
+// Tells visitors apart for one day without keeping an address. The random salt is
+// replaced on the next day Prism is used, and yesterday's ids mean nothing then.
+export async function visitorId(store, address, now = Date.now()) {
+  let salt = store.get('salt')
+  const day = currentDay(salt, now)
+  if (salt?.day !== day) store.put('salt', salt = { day, value: crypto.randomUUID() })
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt.value}|${address}`))
+  return Array.from(new Uint8Array(digest, 0, 8), byte => byte.toString(16).padStart(2, '0')).join('')
+}
+
+// In whole micro-dollars. A missing or mistyped limit is an error, not "no limit".
+function limitOf(limits, name) {
+  const value = limits?.[name]
+  const dollars = typeof value === 'string' && !value.trim() ? NaN : Number(value ?? NaN)
+  if (!(dollars >= 0 && dollars < Infinity)) throw new Error(`The ${name} budget is not a valid amount.`)
+  return Math.floor(dollars * 1e6)
+}
+
 // The two operations below run inside the one Durable Object that holds the
-// total. They never wait on anything, so requests cannot interleave in them.
-// `store` is its synchronous key-value storage; one record is all it holds.
-export function reserve(store, amount, budget, now = Date.now()) {
-  const dollars = typeof budget === 'string' && !budget.trim() ? NaN : Number(budget ?? NaN)
-  if (!(dollars >= 0 && dollars < Infinity)) throw new Error('DAILY_BUDGET_USD is not a valid amount.')
+// totals. They never wait on anything, so requests cannot interleave in them.
+// `store` is its synchronous key-value storage. It holds this month's total, and
+// today's with a share for each visitor who has spent anything; the day's limit
+// is also what keeps that list short.
+export function reserve(store, amount, limits, visitor, now = Date.now()) {
+  const [perDay, perMonth, perVisitor] = ['day', 'month', 'visitor'].map(name => limitOf(limits, name))
   if (!Number.isSafeInteger(amount) || amount <= 0) throw new Error('Invalid reservation.')
-  const today = store.get('today')
+  if (!visitor || typeof visitor !== 'string') throw new Error('Invalid visitor.')
+  let today = store.get('today')
   const day = currentDay(today, now)
-  const spent = today?.day === day ? today.spent : 0
-  if (spent + amount > Math.floor(dollars * 1e6)) return { ok: false, resetAt: resetOf(day) }
-  store.put('today', { day, spent: spent + amount })
-  return { ok: true, day }
+  if (today?.day !== day) today = { day, spent: 0 }
+  const month = day.slice(0, 7)
+  let total = store.get('month')
+  // The first month starts from what the daily ledger had already counted.
+  if (total?.month !== month) total = { month, spent: today.spent }
+  const visitors = { ...today.visitors }
+  const own = Object.hasOwn(visitors, visitor) ? visitors[visitor] : 0
+  // The longest wait first, so nobody is told to return before it can work.
+  if (total.spent + amount > perMonth) return { ok: false, scope: 'month', resetAt: monthEnd(month) }
+  if (today.spent + amount > perDay) return { ok: false, scope: 'day', resetAt: resetOf(day) }
+  if (own + amount > perVisitor) return { ok: false, scope: 'visitor', resetAt: resetOf(day) }
+  store.put('month', { month, spent: total.spent + amount })
+  store.put('today', { day, spent: today.spent + amount, visitors: { ...visitors, [visitor]: own + amount } })
+  return { ok: true, day, visitor }
 }
 
-// `difference` is billed minus reserved. A day that has ended is left alone.
-export function settle(store, day, difference) {
+// `difference` is billed minus reserved. A day or month that has ended is left alone.
+export function settle(store, { day, visitor }, difference) {
+  if (!Number.isSafeInteger(difference)) return
+  const total = store.get('month')
+  if (total?.month === day.slice(0, 7)) store.put('month', { ...total, spent: Math.max(0, total.spent + difference) })
   const today = store.get('today')
-  if (!Number.isSafeInteger(difference) || today?.day !== day) return
-  store.put('today', { day, spent: Math.max(0, today.spent + difference) })
+  if (today?.day !== day) return
+  const { [visitor]: held = 0, ...others } = today.visitors ?? {}
+  const own = held + difference
+  store.put('today', { day, spent: Math.max(0, today.spent + difference), visitors: own > 0 ? { ...others, [visitor]: own } : others })
 }
 
-export class DailyLimitError extends Error {
-  constructor(resetAt) {
-    super('Daily limit reached.')
+// `scope` says whose limit it was: everyone's for the day or month, or this visitor's.
+export class LimitError extends Error {
+  constructor({ scope, resetAt }) {
+    super('Spending limit reached.')
     this.status = 503
+    this.scope = scope
     this.resetAt = resetAt
   }
 }
 
 // Reserves for every payload at once, or throws without reserving anything.
-export async function openCharge(ledger, payloads) {
+export async function openCharge(ledger, payloads, address) {
   const take = async amount => {
-    const result = await ledger.reserve(amount)
-    if (!result.ok) throw new DailyLimitError(result.resetAt)
-    return result.day
+    const result = await ledger.reserve(amount, address)
+    if (!result.ok) throw new LimitError(result)
+    return result
   }
   const calls = payloads.map(payload => {
     const call = {
       held: ceilingOf(payload),
+      most: null,
       cost: null,
       // A retry can allow a longer reply than the request it replaces.
       async cover(next) {
+        payload = next
         const extra = ceilingOf(next) - call.held
         if (extra <= 0) return
         await take(extra)
         call.held += extra
       },
+      // Once the input has been counted, only the output is still a guess. This is
+      // what an abandoned reply is charged, so that leaving early does not use
+      // up far more of someone's allowance than it could have cost.
+      begun(usage) {
+        const most = costOf(payload.model, { ...usage, output_tokens: payload.max_tokens })
+        if (most !== null) call.most = Math.min(call.held, most)
+      },
       bill(usage) { call.cost = costOf(payload.model, usage) },
     }
     return call
   })
-  const day = await take(calls.reduce((sum, call) => sum + call.held, 0))
+  const { day, visitor } = await take(calls.reduce((sum, call) => sum + call.held, 0))
   return {
     calls,
     async settle() {
-      const difference = calls.reduce((sum, call) => sum + (call.cost ?? call.held) - call.held, 0)
-      if (difference) await ledger.settle(day, difference)
+      const difference = calls.reduce((sum, call) => sum + (call.cost ?? call.most ?? call.held) - call.held, 0)
+      if (difference) await ledger.settle({ day, visitor }, difference)
     },
   }
 }

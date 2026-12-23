@@ -407,3 +407,14 @@ test('key: from the environment, else a hidden prompt, else a clear error', asyn
   assert.equal(await typed, 'sk-abc')
   assert.equal(shown, 'Key: \n')
 })
+
+test('a key that cannot be sent is refused without being repeated', async () => {
+  const tty = { isTTY: true }
+  for (const key of ['sk-ant-secret\nrest', 'sk-ant secret', 'sk-ant-sécret']) {
+    for (const attempt of [apiKey({ ANTHROPIC_API_KEY: key }), apiKey({}, { input: tty, output: tty, ask: async () => key })]) {
+      await assert.rejects(attempt, error => /stray character/.test(error.message) && !error.message.includes('sk-ant'))
+    }
+  }
+  assert.equal(await apiKey({ ANTHROPIC_API_KEY: ' sk-ant-good\n' }), 'sk-ant-good')
+  assert.throws(() => parseArgs(['sk-ant-secret']), error => !error.message.includes('secret'))
+})

@@ -137,8 +137,10 @@ export default function PrivacyPage() {
               <h2>Storage and retention</h2>
               <p>
                 Prism’s own code puts nothing about you or your input in a database, a cookie, or browser storage, and
-                does not log the contents of your input or results. The one thing the Worker stores is a running total
-                for the daily spending limit: a date and an amount. Your input and results stay in page memory until you reset the tool, leave it, or
+                does not log the contents of your input or results. What the Worker stores is for
+                its spending limits: the totals for today and this month, and how much each visitor has used today. A
+                visitor is recorded as a scrambled code made from the IP address and a random value. The address itself
+                is not stored, and the codes and the random value are replaced the next day Prism is used. Your input and results stay in page memory until you reset the tool, leave it, or
                 reload. A PDF export is generated on your device and lives wherever you save it. Text is put on your
                 clipboard only when you press a copy button, and Prism never reads your clipboard on its own.
               </p>
@@ -150,7 +152,7 @@ export default function PrivacyPage() {
                 GitHub Pages hosts the site, Cloudflare handles API requests, and Anthropic processes the generation
                 itself. These providers may process network information such as IP addresses and retain service data
                 under their own policies; Prism cannot promise zero retention on their behalf. Cloudflare also uses
-                your IP address for temporary request limiting.
+                your IP address for temporary request limiting, and Prism uses it to work out the daily code described above.
               </p>
               <p>
                 Their policies: <a href="https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement" rel="noreferrer">GitHub</a>,{' '}
@@ -164,8 +166,10 @@ export default function PrivacyPage() {
               <p>
                 Prism is a public, anonymous service, so requests are limited. Generation allows five per IP address
                 per minute and thirty per minute per Cloudflare location; interview questions allow ten and sixty, group
-                questions six and thirty, and reality checks four and twenty. There is also one daily spending limit for
-                everyone; once it is used up, the AI features stop until 00:00 UTC. The per-minute counters are
+                questions six and thirty, and reality checks four and twenty. There are also spending limits: one per visitor per
+                day, one for everyone per day, and one for everyone per month. When yours or the shared daily one is used
+                up, the AI features stop until 00:00 UTC; the monthly one resets on the first. People on the same network
+                can share one visitor limit. The per-minute counters are
                 approximate. If you hit one, the tool tells you to wait a minute.
               </p>
             </section>
@@ -180,7 +184,7 @@ export default function PrivacyPage() {
               </p>
               <div className="callout">
                 <b>Questions about a specific request</b>
-                <p>Prism keeps no record of it, so there is nothing to look up or delete. That is the trade: no history, no recovery.</p>
+                <p>Prism keeps no record of what you asked or received, so there is nothing to look up or delete. That is the trade: no history, no recovery.</p>
               </div>
             </section>
           </div>

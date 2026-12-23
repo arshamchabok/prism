@@ -1,12 +1,17 @@
 // The Worker's entry point. It exists apart from worker.js because this import
 // resolves only on Cloudflare, and worker.js is also loaded by the Node tests.
 import { DurableObject } from 'cloudflare:workers'
-import { reserve, settle } from './shared/budget.js'
+import { reserve, settle, visitorId } from './shared/budget.js'
 
 export { default } from './worker.js'
 
-// One instance worldwide holds the day's total: a date and an amount.
+// One instance worldwide holds the totals. Hashing waits, so it comes first: the
+// check and the write that follow it have to happen in one step.
 export class SpendLedger extends DurableObject {
-  reserve(amount) { return reserve(this.ctx.storage.kv, amount, this.env.DAILY_BUDGET_USD) }
-  settle(day, difference) { settle(this.ctx.storage.kv, day, difference) }
+  async reserve(amount, address) {
+    const { DAILY_BUDGET_USD: day, MONTHLY_BUDGET_USD: month, VISITOR_DAILY_USD: visitor } = this.env
+    const { kv } = this.ctx.storage
+    return reserve(kv, amount, { day, month, visitor }, await visitorId(kv, address))
+  }
+  settle(charge, difference) { settle(this.ctx.storage.kv, charge, difference) }
 }

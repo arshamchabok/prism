@@ -31,7 +31,7 @@ export default function SharedPage() {
             key={data}
             {...shared}
             title="Shared profiles"
-            note="Someone shared these AI-generated profiles with you. They are fictional, and everything here came from the link itself."
+            note="Someone shared these fictional profiles with you. Everything here came from the link, and whoever sent it may have changed the text."
             actions={<Link className="reset-btn" to={shared.kind === 'main' ? '/' : `/${shared.kind}`}>Make your own</Link>}
           />
         )}

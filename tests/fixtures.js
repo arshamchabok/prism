@@ -1,4 +1,4 @@
-import { reserve, settle } from '../shared/budget.js'
+import { reserve, settle, visitorId } from '../shared/budget.js'
 
 export function personas(kind) {
   return [0, 1, 2].map(index => ({
@@ -48,10 +48,10 @@ export function eventResponse(events, { chunk = 11, onCancel, hang = false, sign
 
 // The spending ledger as the Worker sees it: the real budget code over a Map in
 // place of a Durable Object's storage. `spent()` is in micro-dollars.
-export function fakeLedger(budget = '2.00') {
+export function fakeLedger(day = '2.00', { month = '100', visitor = '100' } = {}) {
   const store = new Map()
   const kv = { get: key => store.get(key), put: (key, value) => { store.set(key, value) } }
-  const object = { reserve: async amount => reserve(kv, amount, budget), settle: async (day, difference) => settle(kv, day, difference) }
+  const object = { reserve: async (amount, address) => reserve(kv, amount, { day, month, visitor }, await visitorId(kv, address)), settle: async (charge, difference) => settle(kv, charge, difference) }
   return { getByName: () => object, spent: () => store.get('today')?.spent ?? 0 }
 }
 

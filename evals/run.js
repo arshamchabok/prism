@@ -31,7 +31,7 @@ export function parseArgs(argv) {
     else if (arg === '--max-usd') options.maxUsd = Number(argv[++i])
     else if (arg === '--only') options.only = argv[++i]
     else if (arg === '--judge-model') options.judgeModel = argv[++i]
-    else throw new Error(`Unknown option ${arg}`)
+    else throw new Error(arg.startsWith('sk-') ? 'Never pass an API key as an option. Leave it out and paste it when asked.' : `Unknown option ${arg}`)
   }
   if (options.only !== null && !SUITES.includes(options.only)) throw new Error(`--only takes ${SUITES.join(', ')}`)
   if (options.compare && !options.judge) throw new Error('--compare needs the judge')

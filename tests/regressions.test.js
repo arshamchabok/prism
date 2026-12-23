@@ -33,7 +33,7 @@ test('a visitor who left before Anthropic was called costs nothing', async t => 
   const visitor = new AbortController()
   // Leaves while the ledger is answering.
   const object = SPEND_LEDGER.getByName()
-  const env = workerEnv({ SPEND_LEDGER: { getByName: () => ({ ...object, reserve: async amount => { const result = await object.reserve(amount); visitor.abort(); return result } }) } })
+  const env = workerEnv({ SPEND_LEDGER: { getByName: () => ({ ...object, reserve: async (...args) => { const result = await object.reserve(...args); visitor.abort(); return result } }) } })
   await worker.fetch(post('/', generation, {}, visitor.signal), env)
   await settled()
   assert.equal(SPEND_LEDGER.spent(), 0)
@@ -43,9 +43,9 @@ test('a visitor who left before Anthropic was called costs nothing', async t => 
 test('a clock that steps back over midnight does not wipe the day’s total', () => {
   const map = new Map()
   const store = { get: key => map.get(key), put: (key, value) => { map.set(key, value) } }
-  reserve(store, 900000, '1', Date.parse('2026-12-24T00:00:01Z'))
-  assert.equal(reserve(store, 200000, '1', Date.parse('2026-12-23T23:59:59Z')).ok, false)
-  assert.equal(reserve(store, 200000, '1', Date.parse('2026-12-24T00:00:02Z')).ok, false)
+  reserve(store, 900000, { day: '1', month: '9', visitor: '1' }, 'a', Date.parse('2026-12-24T00:00:01Z'))
+  assert.equal(reserve(store, 200000, { day: '1', month: '9', visitor: '1' }, 'a', Date.parse('2026-12-23T23:59:59Z')).ok, false)
+  assert.equal(reserve(store, 200000, { day: '1', month: '9', visitor: '1' }, 'a', Date.parse('2026-12-24T00:00:02Z')).ok, false)
 })
 
 test('a Haiku prompt that could pass 100,000 tokens is held at the higher price', () => {
@@ -141,4 +141,9 @@ test('a rejected thinking setting does not cost the reply its schema', async t =
   assert.equal(bodies[1].output_config?.format?.type, 'json_schema')
   assert.equal(bodies[1].output_config.effort, 'medium')
   assert.ok(bodies[1].max_tokens > bodies[0].max_tokens)
+})
+
+test('a stray comma in the allowed origins does not let in requests without one', async () => {
+  const env = workerEnv({ ALLOWED_ORIGINS: 'https://arshamchabok.github.io,' })
+  assert.equal((await worker.fetch(post('/', generation, { Origin: '' }), env)).status, 403)
 })

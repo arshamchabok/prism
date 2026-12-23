@@ -1,6 +1,6 @@
 import { CHECK_PROMPT, INTERVIEW_PROMPT, PANEL_PROMPT, PROMPTS } from './shared/prompts.js'
 import { resolveSettings, roomToThink } from './shared/models.js'
-import { DailyLimitError, openCharge } from './shared/budget.js'
+import { LimitError, openCharge } from './shared/budget.js'
 import { validateCheck, validateCheckRequest } from './shared/check.js'
 import { panelView, validatePanel } from './shared/panel.js'
 import { IMAGE_LIMIT, parsePersonas, parseReply, sketchOf, validatePersona } from './shared/personas.js'
@@ -168,15 +168,17 @@ function retryAfter(response) {
 async function readText(body, call, onText) {
   let stopReason = null
   let usage = {}
+  let counted = false
   for await (const { data } of readEvents(body)) {
     if (data.type === 'content_block_delta' && data.delta?.type === 'text_delta') onText(data.delta.text)
-    else if (data.type === 'message_start') usage = { ...data.message?.usage }
+    else if (data.type === 'message_start') { usage = { ...data.message?.usage }; call.begun(usage) }
     else if (data.type === 'message_delta') {
       stopReason = data.delta?.stop_reason ?? stopReason
       usage = { ...usage, ...data.usage }
+      counted ||= Number.isFinite(data.usage?.output_tokens)
     }
     else if (data.type === 'error') throw Object.assign(new Error(), { status: data.error?.type === 'overloaded_error' ? 503 : 502 })
-    else if (data.type === 'message_stop') { call.bill(usage); return stopReason }
+    else if (data.type === 'message_stop') { if (counted) call.bill(usage); return stopReason }
   }
   throw new Error('Stream ended early.')
 }
@@ -250,7 +252,12 @@ const FAILURES = {
   504: 'Generation took too long. Please try again.',
 }
 
-const limitDetails = ({ resetAt }) => ({ code: 'daily_limit', resetAt })
+const limitDetails = ({ scope, resetAt }) => ({ code: 'daily_limit', scope, resetAt })
+const LIMITS = {
+  day: 'Prism has reached its daily limit. It resets at 00:00 UTC.',
+  month: 'Prism has reached its monthly limit. It resets on the first of the month.',
+  visitor: 'You have reached your daily limit. It resets at 00:00 UTC.',
+}
 
 // Runs `produce` against an open response. Once streaming has begun the HTTP
 // status is spent, so every failure becomes one final error event.
@@ -273,7 +280,7 @@ function eventStream(produce, cancel, headers, finish) {
         send('done')
       } catch (error) {
         const status = error.status ?? (error.name === 'TimeoutError' ? 504 : 502)
-        send('error', { status, message: FAILURES[status] ?? 'Generation could not finish. Please try again.', ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}), ...(error instanceof DailyLimitError ? limitDetails(error) : {}) })
+        send('error', { status, message: FAILURES[status] ?? 'Generation could not finish. Please try again.', ...(error.retryAfter ? { retryAfter: error.retryAfter } : {}), ...(error instanceof LimitError ? limitDetails(error) : {}) })
         cancel()
       }
       clearInterval(heartbeat)
@@ -320,7 +327,7 @@ const ROUTES = {
 export default {
   async fetch(request, env, ctx) {
     const origin = request.headers.get('Origin') || ''
-    const allowed = new Set((env.ALLOWED_ORIGINS || productionOrigin).split(',').map(value => value.trim()))
+    const allowed = new Set((env.ALLOWED_ORIGINS || productionOrigin).split(',').map(value => value.trim()).filter(Boolean))
     const headers = {
       'Content-Type': 'application/json', 'Cache-Control': 'no-store',
       'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'Vary': 'Origin',
@@ -328,7 +335,7 @@ export default {
     }
     const json = (status, message, extra = {}, details = {}) => new Response(JSON.stringify({ error: { message, ...details } }), { status, headers: { ...headers, ...extra } })
     const unavailable = () => json(503, 'Generation is temporarily unavailable.')
-    const spent = error => json(503, 'Prism has reached its daily limit. It resets at 00:00 UTC.', { 'Retry-After': String(Math.max(1, Math.ceil((Date.parse(error.resetAt) - Date.now()) / 1000))) }, limitDetails(error))
+    const spent = error => json(503, LIMITS[error.scope], { 'Retry-After': String(Math.max(1, Math.ceil((Date.parse(error.resetAt) - Date.now()) / 1000))) }, limitDetails(error))
     const path = new URL(request.url).pathname
     const route = Object.hasOwn(ROUTES, path) ? ROUTES[path] : null
     if (!route) return json(404, 'Not found.')
@@ -342,10 +349,12 @@ export default {
     // CORS is not authentication; require abuse controls and the spending cap.
     const [perIp, overall] = route.limiters.map(name => env[name])
     if (!env.ANTHROPIC_API_KEY || !perIp || !overall || !env.SPEND_LEDGER) return unavailable()
+    let visitor
     try {
       const ip = request.headers.get('CF-Connecting-IP')
       if (!ip) return json(403, 'Request could not be verified.')
-      const client = await perIp.limit({ key: visitorKey(ip) })
+      visitor = visitorKey(ip)
+      const client = await perIp.limit({ key: visitor })
       if (!client.success) return json(429, 'Please wait before trying again.', { 'Retry-After': String(RETRY_AFTER) })
       const global = await overall.limit({ key: route.name })
       if (!global.success) return json(429, 'Generation is busy. Please try again shortly.', { 'Retry-After': String(RETRY_AFTER) })
@@ -356,8 +365,8 @@ export default {
       if (streaming) for (const payload of job.payloads) payload.stream = true
     } catch (error) { return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.') }
     let charge
-    try { charge = await openCharge(env.SPEND_LEDGER.getByName('daily'), job.payloads) }
-    catch (error) { return error instanceof DailyLimitError ? spent(error) : unavailable() }
+    try { charge = await openCharge(env.SPEND_LEDGER.getByName('daily'), job.payloads, visitor) }
+    catch (error) { return error instanceof LimitError ? spent(error) : unavailable() }
     // Correcting the reservation has to survive the visitor leaving.
     let release
     ctx?.waitUntil(new Promise(resolve => { release = resolve }))
@@ -392,7 +401,7 @@ export default {
       const personas = parsePersonas(data, job.kind)
       return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(personas) }], stop_reason: 'end_turn' }), { headers })
     } catch (error) {
-      if (error instanceof DailyLimitError) return spent(error)
+      if (error instanceof LimitError) return spent(error)
       return json(error.name === 'TimeoutError' ? 504 : 502, 'Generation could not finish. Please try again.')
     } finally {
       if (!handedOver) finish()

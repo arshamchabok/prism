@@ -37,3 +37,9 @@ test('initials and truncation handle awkward input', () => {
   assert.equal(truncate('a'.repeat(61)).length, 60)
   assert.equal(truncate('short'), 'short')
 })
+
+test('copied text cannot carry a link or an image out of a shared profile', () => {
+  const [persona] = personas('main')
+  const text = profilesToMarkdown([{ ...persona, quote: '![x](https://evil.example/a.png) <img src=x>' }], 'main', '[click](https://evil.example)')
+  assert.doesNotMatch(text, /(?<!\\)\[|(?<!\\)</)
+})

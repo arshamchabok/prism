@@ -40,7 +40,7 @@
 }
 .nav-mark { width: 23px; height: 23px; color: var(--beam); transition: color 0.35s ease; }
 
-/* ── Tools and the beam ── */
+/* ── Tools and the line under the current one ── */
 
 .nav-tools { position: relative; height: 100%; }
 .nav-tools ul { display: flex; height: 100%; }
@@ -58,20 +58,18 @@
 .nav-tools a:hover, .nav-tools a[aria-current] { color: var(--text); }
 .nav-tools a:focus-visible, .nav-logo:focus-visible { outline-offset: -6px; }
 
-/* Light through a slot in the bar's lower edge. It stays inside the bar. */
+/* As wide as the link. The line inside it is as wide as the words. */
 .nav-beam {
   --tool: var(--beam);
   position: absolute;
   left: 0;
   bottom: 0;
-  height: 100%;
+  height: 2px;
   pointer-events: none;
   opacity: 0;
-  background: linear-gradient(to top, color-mix(in srgb, var(--tool) 26%, transparent), transparent 72%);
-  clip-path: polygon(22% 0, 78% 0, 100% 100%, 0 100%);
   transition: transform 0.38s cubic-bezier(0.32, 0.72, 0, 1), width 0.38s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.2s ease;
 }
-.nav-beam::after { content: ''; position: absolute; inset: auto 0 0; height: 2px; background: var(--tool); }
+.nav-beam::after { content: ''; position: absolute; inset: 0 1rem; background: var(--tool); }
 
 /* ── Right side ── */
 

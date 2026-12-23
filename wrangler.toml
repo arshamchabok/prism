@@ -1,6 +1,9 @@
 name = "prismapi"
 main = "spend-ledger.js"
 compatibility_date = "2026-05-17"
+# Every uploaded version would otherwise keep a public address of its own, where
+# it runs with the API key and only the limits it was written with.
+preview_urls = false
 # Lets the Worker stop a generation when the visitor closes the page.
 compatibility_flags = ["enable_request_signal"]
 
@@ -53,10 +56,13 @@ name = "CHECK_GLOBAL_LIMITER"
 namespace_id = "1008"
 simple = { limit = 20, period = 60 }
 
-# The most Prism may spend at Anthropic per UTC day, in US dollars, across every
-# endpoint and location. "0" switches all generation off.
+# The most Prism may spend at Anthropic, in US dollars, across every endpoint and
+# location: per UTC day, per UTC month, and per visitor per day. A visitor is one
+# IPv4 address or one IPv6 /64. All three are required; "0" switches AI off.
 [vars]
 DAILY_BUDGET_USD = "2.00"
+MONTHLY_BUDGET_USD = "20.00"
+VISITOR_DAILY_USD = "0.40"
 
 [[durable_objects.bindings]]
 name = "SPEND_LEDGER"

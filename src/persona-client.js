@@ -18,11 +18,16 @@ export function rateLimitError(retryAfter) {
   return error
 }
 
-// The whole site's daily allowance is spent. A short retry cannot help, so this
+const SPENT = {
+  month: 'Prism has used up this month’s AI allowance. It resets on the first of the month (UTC).',
+  visitor: 'You have used your AI allowance for today. It resets at 00:00 UTC, so please come back then.',
+}
+
+// A spending allowance has run out. A short retry cannot help, so this
 // carries the reset time instead of `retryAfter`. Null for any other failure.
 export function dailyLimitError(details) {
   if (details?.code !== 'daily_limit') return null
-  const error = new Error('Prism has used up today’s AI allowance. It resets at 00:00 UTC, so please come back then.')
+  const error = new Error(Object.hasOwn(SPENT, details.scope ?? '') ? SPENT[details.scope] : 'Prism has used up today’s AI allowance. It resets at 00:00 UTC, so please come back then.')
   error.dailyLimit = true
   const resetAt = new Date(details.resetAt)
   if (!Number.isNaN(resetAt.getTime())) error.resetAt = resetAt

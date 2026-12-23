@@ -34,7 +34,7 @@ Prism is a React app for rehearsing customer research. From one short descriptio
 - **Interview history is data, not turns.** Earlier answers are held by the browser, so they arrive as JSON inside one user message rather than being replayed as assistant turns that a visitor could forge.
 - **Quotes are checked, not trusted.** The reality check only marks a claim supported or contradicted if its quote is found in the pasted notes ([`shared/check.js`](shared/check.js)); otherwise it becomes untested. That proves the words are there, not that the verdict is right.
 - **Three voices, three requests.** In a group interview each person is a separate model call that sees only its own full profile, so nobody writes anyone else's lines.
-- **A daily spending cap.** A Durable Object reserves the most a request could cost before calling Anthropic, then corrects it to the billed usage ([`shared/budget.js`](shared/budget.js)). If the ledger is missing or broken, no AI request is made.
+- **Spending caps per day, per month and per visitor.** A Durable Object reserves the most a request could cost before calling Anthropic, then corrects it to the billed usage ([`shared/budget.js`](shared/budget.js)). If the ledger is missing or broken, no AI request is made.
 - **The AI is evaluated, not just mocked.** An [eval suite](#evaluating-the-ai) scores replies against the prompts' own rules and tries to talk the model out of its role.
 - **Privacy by construction.** No accounts, analytics, cookies or browser storage. Images are re-encoded in the browser to strip metadata, URL query strings are removed, and the production build ships a Content Security Policy.
 - **Light where it can be.** The PDF library and menu assets load only when used, the WebGL background is capped at 30fps and recovers from context loss, and reduced-motion preferences are honoured.
@@ -49,10 +49,10 @@ flowchart LR
     Samples[Built-in examples] --> UI
   end
   subgraph Worker["Cloudflare Worker"]
-    Limits[Origin check, rate limits, daily cap] --> Generate["POST /"]
+    Limits[Origin check, rate limits, spending caps] --> Generate["POST /"]
     Limits --> Interview["POST /interview and /panel"]
     Limits --> Check["POST /check"]
-    Limits <--> Ledger[("Durable Object: date and amount")]
+    Limits <--> Ledger[("Durable Object: spending totals")]
     Generate --> V2[Scanner and validator]
     Check --> Quotes[Quote verifier]
   end
@@ -78,7 +78,7 @@ flowchart LR
 | A larger model to generate, a smaller one to interview | Profiles need the quality; short answers in character do not need the same price | Two prompts and two cost profiles to maintain |
 | Interview answers stream unchecked | Text is useful as it arrives | They are not validated for content, so the UI labels them as AI-generated and renders them as plain text |
 | Rate limits instead of sign-in | Anyone can try it | Approximate, per Cloudflare location |
-| One global daily cap | Bounds what a public demo can cost | When it is used up, AI features stop for everyone until 00:00 UTC |
+| Shared daily and monthly caps, plus a share per visitor | Bounds what a public demo can cost, and one address cannot spend it all | When a shared cap is used up, AI features stop for everyone; people behind one address share its allowance |
 | Verify quotes in code | A model cannot put words in a customer's mouth | A right verdict with a paraphrased quote is shown as untested |
 | Hash routing | Deep links work on GitHub Pages with no server rewrites | `#` in every URL |
 
@@ -110,7 +110,7 @@ Requests are built by the Worker's own functions, so the evals exercise the real
 
 ```sh
 npm run evals                                # free: scores the built-in samples and estimates a live run
-npm run evals -- --live --max-usd 5          # calls the API with ANTHROPIC_API_KEY from the environment
+npm run evals -- --live --max-usd 5          # calls the API; asks for your key at a hidden prompt
 ```
 
 Options: `--only generation`, `interview`, `panel` or `check`, `--no-judge`, and `--judge-model <id>`. Before each call the runner checks that even the most expensive possible reply stays within `--max-usd`, and stops if not. Results are written to `evals/results/` as JSON and Markdown.
@@ -126,9 +126,9 @@ node evals/run.js --compare --live --max-usd <limit>   # the estimate prints the
 
 [`evals/candidates.js`](evals/candidates.js) lists setups to try against the live one: model, thinking, effort, output cap and prompt, all built by the Worker's own functions. Every candidate answers the same cases, streamed, so the report shows time to the first profile and to the finish beside tokens (thinking included) and cost. A judge then compares each candidate's reply with the live reply without knowing which is which, in random order, and may call it a tie. A candidate is only called better or worse when the wins and losses are too lopsided to be chance, which at this number of cases takes nearly a clean sweep.
 
-Each reply is saved as it arrives, so running the command again continues a stopped run without paying twice. `evals/results/compare.md` holds the table and the judge's reasons, and `compare-outputs.md` every reply side by side. If `ANTHROPIC_API_KEY` is not set, a live run asks for the key at a hidden prompt and does not save it.
+Each reply is saved as it arrives, so running the command again continues a stopped run without paying twice. `evals/results/compare.md` holds the table and the judge's reasons, and `compare-outputs.md` every reply side by side. A live run uses `ANTHROPIC_API_KEY` if it is set, and otherwise asks for the key at a hidden prompt and does not save it. Prefer the prompt: setting the variable by hand in PowerShell saves the key to its history file.
 
-Live runs call Anthropic directly, so the Worker's daily cap does not cover them.
+Live runs call Anthropic directly, so the Worker's caps do not cover them.
 
 No live results are published here yet. The concrete-detail and vocabulary-overlap checks are rough proxies, and a judge's verdict is one model's opinion: read the replies before trusting a score.
 
@@ -156,7 +156,7 @@ npm run worker:check
 npm run worker:deploy
 ```
 
-`wrangler.toml` includes the eight rate-limiter bindings, the spend ledger and `DAILY_BUDGET_USD` (US dollars per UTC day, default 2.00; `0` switches AI off). Each endpoint refuses to run if its bindings, the ledger or the API key are missing. The first deploy with the ledger creates its Durable Object, and Cloudflare does not allow rolling back to a version from before it. Production accepts only `https://arshamchabok.github.io`; other frontend hosts need a comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`.
+`wrangler.toml` includes the eight rate-limiter bindings, the spend ledger and three limits in US dollars: `DAILY_BUDGET_USD` (2.00 per UTC day), `MONTHLY_BUDGET_USD` (20.00 per UTC month) and `VISITOR_DAILY_USD` (0.40 per visitor per day). `0` in any of them switches AI off. `preview_urls = false` matters: without it every old version stays reachable at its own address, holding the API key and only the limits it was written with. Each endpoint refuses to run if its bindings, the ledger or the API key are missing. The first deploy with the ledger creates its Durable Object, and Cloudflare does not allow rolling back to a version from before it. Production accepts only `https://arshamchabok.github.io`; other frontend hosts need a comma-separated `ALLOWED_ORIGINS` Worker variable. Local origins belong in `.dev.vars`.
 
 ## API and model cost
 
@@ -169,11 +169,11 @@ npm run worker:deploy
 
 Input is capped too. Interviews allow 8 questions and group interviews 5 (counted from the history sent, so starting over resets them), with 300 characters per question and 6,000 per profile. Reality check notes are 20 to 6,000 characters.
 
-Cost is controlled by disabling thinking, capping output, and holding generation to a JSON schema so a paid reply is less likely to be lost to broken JSON. The generation system prompt carries a `cache_control` breakpoint, which only takes effect on prompts long enough to be cached. If Anthropic rejects an optional tuning field, the Worker retries once without it. The daily cap bounds what goes through this Worker; set a spend limit in the Anthropic console as well.
+Cost is controlled by disabling thinking, capping output, and holding generation to a JSON schema so a paid reply is less likely to be lost to broken JSON. The generation system prompt carries a `cache_control` breakpoint, which only takes effect on prompts long enough to be cached. If Anthropic rejects an optional tuning field, the Worker retries once without it. The caps bound what goes through this Worker; set a spend limit in the Anthropic console as well.
 
 ## Privacy and operational limits
 
-- Inputs, results, conversations and pasted notes stay in page memory; application code does not persist or log them. The spend ledger stores only a date and an amount. Generation, interviews and reality checks go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key.
+- Inputs, results, conversations and pasted notes stay in page memory; application code does not persist or log them. The spend ledger stores the day's and month's totals, and the day's spending per visitor under a hash salted with a random value that is replaced daily; it stores no address. Generation, interviews and reality checks go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key and the input to that hash.
 - Reality check notes may describe a real person. Remove names and contact details, and have permission to share them. The model is told not to repeat names outside quotes, which is not a guarantee.
 - A share link contains the description and profiles, compressed but not encrypted.
 - Uploaded images are limited to 4 MB, resized to a maximum edge of 1568 pixels and re-encoded. Visible private information remains visible. File names are not sent. Optional URLs are never fetched; queries and fragments are removed and embedded credentials rejected.
