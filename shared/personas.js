@@ -1,4 +1,9 @@
 export const TEXT_LIMIT = 800
+// What came with a description, in words: the goal, or what was read from an
+// image or page. Interviews get it too, or they would not know the business.
+export const BASIS_LIMIT = 600
+export const CONTEXT_LIMIT = TEXT_LIMIT + BASIS_LIMIT + 10
+export const contextOf = (description, basis) => [description, basis].filter(Boolean).join('\n')
 export const IMAGE_LIMIT = 4 * 1024 * 1024
 export const GOALS = ['Weight Loss', 'Muscle Gain', 'General Health', 'Recovery', 'Performance']
 export const COMMON = ['name', 'jobTitle', 'location', 'quote', 'messagingHook']
@@ -44,14 +49,16 @@ export function validatePersona(persona, kind) {
   // should cost the reader this section rather than the whole result.
   const questions = persona.interviewQuestions
   if (Array.isArray(questions) && questions.length >= 3 && questions.slice(0, 3).every(text)) result.interviewQuestions = questions.slice(0, 3).map(item => item.trim())
+  // The same goes for a reaction. One too short to be a sentence is filler, such
+  // as the word "placeholder", which the model has been seen to write.
   for (const key of ['imageReaction', 'urlReaction']) {
-    if (persona[key] != null) {
-      if (!text(persona[key])) throw new Error('The AI returned invalid profile details. Please try again.')
-      result[key] = persona[key].trim()
-    }
+    if (text(persona[key]) && persona[key].trim().length >= 20) result[key] = persona[key].trim()
   }
   return result
 }
+
+// The one-line reading of an image or page. Empty when there is none worth showing.
+export const seenOf = value => typeof value === 'string' ? Array.from(value.replace(/[\p{Cc}\s]+/gu, ' ').trim()).slice(0, 450).join('') : ''
 
 // The first glimpse of a profile, sent while the rest is still being written.
 // Null until there is something to show under both headings.
@@ -84,8 +91,11 @@ export function parsePersonas(data, kind) {
 
 export function cleanUrl(value) {
   if (!value?.trim()) return ''
+  // Most people type an address without the https:// in front.
+  const typed = /^[a-z][a-z\d+.-]*:/i.test(value.trim()) && !/^[^/:]+:\d/.test(value.trim()) ? value.trim() : `https://${value.trim()}`
   let url
-  try { url = new URL(value.trim()) } catch { throw new Error('Enter a full public URL starting with https:// or http://.') }
+  try { url = new URL(typed) } catch { throw new Error('That does not look like a web address. Try something like example.com/pricing.') }
+  if (!url.hostname.includes('.')) throw new Error('That does not look like a web address. Try something like example.com/pricing.')
   if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.href.length > 2048) throw new Error('Use a public http or https URL without login credentials.')
   // Query strings and fragments frequently contain tracking IDs or access tokens.
   url.search = ''

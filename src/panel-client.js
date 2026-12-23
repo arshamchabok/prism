@@ -1,6 +1,6 @@
 import { QUESTION_LIMIT } from '../shared/interview.js'
 import { MAX_PANEL_QUESTIONS, PANEL_ANSWER_LIMIT } from '../shared/panel.js'
-import { TEXT_LIMIT } from '../shared/personas.js'
+import { CONTEXT_LIMIT } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
 import { callWorker, dailyLimitError, rateLimitError } from './persona-client.js'
 
@@ -55,7 +55,7 @@ export async function askPanel({ kind, personas, description = '', history = [],
   if (!asked || asked.length > QUESTION_LIMIT) throw new Error(`Ask a question of up to ${QUESTION_LIMIT} characters.`)
   if (history.length >= MAX_PANEL_QUESTIONS) throw new Error(`That was the last of ${MAX_PANEL_QUESTIONS} questions for this group.`)
   const body = {
-    tool: kind, personas, description: description.trim().slice(0, TEXT_LIMIT), question: asked,
+    tool: kind, personas, description: description.trim().slice(0, CONTEXT_LIMIT), question: asked,
     history: history.map(entry => ({ question: entry.question, answers: trio(entry.answers), reactions: trio(entry.reactions) })),
     ...(answers ? { answers: trio(answers) } : {}),
   }

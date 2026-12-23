@@ -3,7 +3,8 @@ import { resolveSettings, roomToThink } from './shared/models.js'
 import { LimitError, openCharge } from './shared/budget.js'
 import { validateCheck, validateCheckRequest } from './shared/check.js'
 import { panelView, validatePanel } from './shared/panel.js'
-import { IMAGE_LIMIT, parsePersonas, parseReply, sketchOf, validatePersona } from './shared/personas.js'
+import { cleanUrl, IMAGE_LIMIT, parseReply, seenOf, sketchOf, validatePersona, validatePersonas } from './shared/personas.js'
+import { PageError, readPage } from './shared/page.js'
 import { validateInterview } from './shared/interview.js'
 import { createItemScanner, isEventStream, readEvents, sseEvent } from './shared/sse.js'
 import { CHECK_SCHEMA, responseSchema } from './shared/schema.js'
@@ -53,11 +54,14 @@ function buildPayload({ model, thinking, effort, maxTokens, prompt }, { system, 
 
 // Each builder below checks a body and turns it into requests. `overrides` is
 // for the evals: see resolveSettings.
-export function validateRequest(body, overrides) {
-  if (!body || typeof body !== 'object' || Object.keys(body).some(key => !['tool', 'messages'].includes(key))) throw new Error()
+// `page` is what was read from body.url, once it has been.
+export function validateRequest(body, overrides, page) {
+  if (!body || typeof body !== 'object' || Object.keys(body).some(key => !['tool', 'messages', 'url'].includes(key))) throw new Error()
   const kind = body.tool
   if (typeof kind !== 'string' || !Object.hasOwn(PROMPTS, kind)) throw new Error()
   if (!Array.isArray(body.messages) || body.messages.length !== 1 || body.messages[0]?.role !== 'user') throw new Error()
+  if (body.url !== undefined && (kind !== 'deploy' || typeof body.url !== 'string' || !body.url.trim())) throw new Error()
+  const url = cleanUrl(body.url)
   const validText = value => typeof value === 'string' && value.trim().length >= 5 && value.length <= 4000
   let content = body.messages[0].content
   const hasImage = Array.isArray(content)
@@ -73,8 +77,11 @@ export function validateRequest(body, overrides) {
     if (!matches) throw new Error()
     content = [{ type: 'image', source: { type: 'base64', media_type: image.media_type, data: image.data } }, { type: 'text', text }]
   }
-  const payload = buildPayload(resolveSettings('generation', overrides, kind), { system: PROMPTS[kind], schema: responseSchema(kind, hasImage), content, cache: true })
-  return { kind, hasImage, payload }
+  // As JSON, so nothing on the page can pass for the end of it.
+  if (page) content += `\nPage text, read from the link they gave: ${JSON.stringify(page)}`
+  const source = hasImage ? 'image' : page ? 'page' : null
+  const payload = buildPayload(resolveSettings('generation', overrides, kind), { system: PROMPTS[kind], schema: responseSchema(kind, source), content, cache: true })
+  return { kind, hasImage, url, payload }
 }
 
 export function interviewPayload(body, overrides) {
@@ -189,6 +196,10 @@ async function streamPersonas(body, call, kind, send) {
   let count = 0
   let glimpse = {}
   const scan = createItemScanner({
+    onHead(head) {
+      const seen = seenOf(head.seen)
+      if (seen) send('seen', { text: seen })
+    },
     onField(key, value, index) {
       if (index > 2 || !['name', 'jobTitle'].includes(key) || Object.hasOwn(glimpse, key)) return
       glimpse[key] = value
@@ -308,7 +319,14 @@ function visitorKey(ip) {
 const ROUTES = {
   '/': {
     limiters: ['PER_IP_LIMITER', 'GLOBAL_LIMITER'], name: 'generation', maxBody: MAX_BODY,
-    prepare: body => { const { kind, hasImage, payload } = validateRequest(body); return { kind, hasImage, payloads: [payload] } },
+    async prepare(body, signal) {
+      let checked = validateRequest(body)
+      // Read before anything is reserved or paid for. A page that cannot be read
+      // is an error, never a guess at what it might say.
+      if (checked.url) checked = validateRequest(body, undefined, await readPage(checked.url, { signal }))
+      const { kind, hasImage, payload } = checked
+      return { kind, hasImage, payloads: [payload] }
+    },
   },
   '/interview': {
     limiters: ['INTERVIEW_IP_LIMITER', 'INTERVIEW_GLOBAL_LIMITER'], name: 'interview', maxBody: 64 * 1024, stream: true,
@@ -361,9 +379,12 @@ export default {
     } catch { return unavailable() }
     let job
     try {
-      job = route.prepare(await readBody(request, route.maxBody))
+      job = await route.prepare(await readBody(request, route.maxBody), request.signal)
       if (streaming) for (const payload of job.payloads) payload.stream = true
-    } catch (error) { return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.') }
+    } catch (error) {
+      if (error instanceof PageError) return json(400, 'That page could not be read.', {}, { code: 'page', reason: error.reason })
+      return json(error instanceof RangeError ? 413 : 400, 'Invalid generation request.')
+    }
     let charge
     try { charge = await openCharge(env.SPEND_LEDGER.getByName('daily'), job.payloads, visitor) }
     catch (error) { return error instanceof LimitError ? spent(error) : unavailable() }
@@ -398,8 +419,10 @@ export default {
       call.bill(data?.usage)
       if (data?.stop_reason === 'refusal') return json(422, path === '/check' ? FAILURES[422] : 'The AI declined to write profiles for this description.')
       if (path === '/check') return new Response(JSON.stringify(validateCheck(parseReply(data), job.notes)), { headers })
-      const personas = parsePersonas(data, job.kind)
-      return new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify(personas) }], stop_reason: 'end_turn' }), { headers })
+      const reply = parseReply(data)
+      const personas = validatePersonas(Array.isArray(reply) ? reply : reply?.personas, job.kind)
+      const seen = seenOf(reply?.seen)
+      return new Response(JSON.stringify({ ...(seen ? { seen } : {}), content: [{ type: 'text', text: JSON.stringify(personas) }], stop_reason: 'end_turn' }), { headers })
     } catch (error) {
       if (error instanceof LimitError) return spent(error)
       return json(error.name === 'TimeoutError' ? 504 : 502, 'Generation could not finish. Please try again.')

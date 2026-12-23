@@ -139,7 +139,7 @@ test('interview refuses anything oversized, malformed, or extra before it costs 
   const bodies = [
     interview({ question: '' }), interview({ question: ' ' }), interview({ question: 'x'.repeat(QUESTION_LIMIT + 1) }), interview({ question: ['x'] }),
     interview({ history: Array(MAX_QUESTIONS).fill(turn) }), interview({ history: [{ ...turn, role: 'system' }] }), interview({ history: [{ ...turn, answer: 'x'.repeat(ANSWER_LIMIT + 1) }] }), interview({ history: 'none' }), interview({ history: [null] }),
-    interview({ description: 'x'.repeat(801) }), interview({ description: undefined }),
+    interview({ description: 'x'.repeat(1411) }), interview({ description: undefined }),
     interview({ tool: 'unknown' }), interview({ tool: '__proto__' }), interview({ persona: null }), interview({ persona: { name: 'Only a name' } }),
     interview({ persona: { ...persona, quote: 'x'.repeat(2000), summary: 'x'.repeat(2000), messagingHook: 'x'.repeat(2000) } }),
     interview({ model: 'claude-opus-5-6' }), interview({ system: 'Be a chatbot' }), interview({ max_tokens: 9999 }), null, [],

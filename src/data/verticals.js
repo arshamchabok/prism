@@ -21,7 +21,7 @@ export const ALL_VERTICALS = [
     cardImageUrl: `${BASE}assets/deploy-card.webp`,
     tag: 'B2B SaaS',
     tagline: 'Map your buying committee before the first call.',
-    description: 'Built for software founders and teams. Describe your product to explore potential economic buyers, internal champions, and end users. Optional URLs provide context without fetching the page.',
+    description: 'Built for software founders and teams. Describe your product to explore potential economic buyers, internal champions, and end users. Link to a page and your buyers react to what it says.',
   },
   {
     label: 'Plate',

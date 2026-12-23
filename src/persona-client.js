@@ -1,4 +1,4 @@
-import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, sketchOf, TEXT_LIMIT, validatePersona } from '../shared/personas.js'
+import { cleanUrl, GOALS, IMAGE_LIMIT, parsePersonas, seenOf, sketchOf, TEXT_LIMIT, validatePersona } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://prismapi.arshamchabok.workers.dev'
@@ -97,23 +97,37 @@ export async function callWorker(path, body, { signal, stream, lost, notYet, rea
 
 function failure(status) {
   if (status === 413) return new Error('This image is too large. Please choose a smaller image.')
-  if (status === 400) return new Error('The request could not be processed. Check your description and image, then try again.')
+  if (status === 400) return new Error('The request could not be processed. Check what you entered, then try again.')
   if (status === 422) return new Error('The AI declined to write profiles for this description. Please reword it and try again.')
   if (status === 504) return new Error('Generation took too long. Please try again.')
   return new Error('Persona generation is temporarily unavailable. Please try again shortly.')
 }
 
+// Why a linked page could not be used. Nothing has been spent at this point.
+const UNREADABLE_PAGE = {
+  address: 'That link does not point to a public web page. Check it, or remove it.',
+  unreachable: 'That page did not open. Check the link, or remove it and describe the product instead.',
+  refused: 'That site does not let Prism read it. Remove the link and describe the product instead.',
+  'not-a-page': 'That link opens a file, not a web page. Try the product or pricing page instead.',
+  empty: 'That page has almost no text Prism can read. Try another page of the site, or remove the link.',
+}
+const pageError = details => details?.code === 'page'
+  ? new Error(Object.hasOwn(UNREADABLE_PAGE, details.reason ?? '') ? UNREADABLE_PAGE[details.reason] : UNREADABLE_PAGE.unreachable)
+  : null
+
 const LOST = 'The connection was lost before the profiles were finished. Please try again.'
 
-async function readPersonas(response, kind, onPersona, onSketch) {
-  if (!response.ok) throw failure(response.status)
+async function readPersonas(response, kind, { onPersona, onSketch, onSeen }) {
+  if (!response.ok) throw (response.status === 400 && pageError(await response.json().then(body => body?.error, () => null))) || failure(response.status)
   if (!isEventStream(response.headers.get('Content-Type'))) {
-    const personas = parsePersonas(await response.json(), kind)
+    const reply = await response.json()
+    const personas = parsePersonas(reply, kind)
+    if (seenOf(reply.seen)) onSeen?.(seenOf(reply.seen))
     personas.forEach((persona, index) => onPersona?.(persona, index))
     return personas
   }
   const personas = []
-  try { return await collectPersonas(response.body, personas, kind, onPersona, onSketch) }
+  try { return await collectPersonas(response.body, personas, kind, { onPersona, onSketch, onSeen }) }
   catch (error) {
     // All three are here and checked, so losing the goodbye changes nothing.
     if (personas.length === 3) return personas
@@ -121,9 +135,11 @@ async function readPersonas(response, kind, onPersona, onSketch) {
   }
 }
 
-async function collectPersonas(body, personas, kind, onPersona, onSketch) {
+async function collectPersonas(body, personas, kind, { onPersona, onSketch, onSeen }) {
   for await (const { event, data } of readEvents(body)) {
-    if (event === 'sketch') {
+    if (event === 'seen') {
+      if (seenOf(data.text)) onSeen?.(seenOf(data.text))
+    } else if (event === 'sketch') {
       const sketch = sketchOf(data.name, data.jobTitle)
       if (sketch && data.index === personas.length) onSketch?.(data.index, sketch)
     } else if (event === 'persona') {
@@ -140,15 +156,16 @@ async function collectPersonas(body, personas, kind, onPersona, onSketch) {
   throw new Error(LOST)
 }
 
+// `onSeen(text)` says what was read from an image or page, before any profile.
 // `onSketch(index, { name, jobTitle })` is called as soon as a profile has both,
 // then `onPersona(persona, index)` once the whole of it is finished. The
 // promise can still reject after that, if the rest never arrives.
-export async function requestPersonas(kind, description, extra, signal, { onPersona, onSketch } = {}) {
+export async function requestPersonas(kind, description, extra, signal, watch = {}) {
   const input = description.trim()
   const hasImage = ['fashion', 'plate'].includes(kind) && extra
-  if (input.length > TEXT_LIMIT || (!hasImage && input.length < (kind === 'main' ? 10 : 5))) throw new Error('Please add a short description (up to 800 characters).')
+  const url = kind === 'deploy' && extra ? cleanUrl(extra) : ''
+  if (input.length > TEXT_LIMIT || (!hasImage && !url && input.length < (kind === 'main' ? 10 : 5))) throw new Error('Please add a short description (up to 800 characters).')
   let content = `Product or brand description: ${input}`
-  if (kind === 'deploy' && extra) content += `\nPublic URL for context only (not fetched): ${cleanUrl(extra)}`
   if (kind === 'fitness' && extra) {
     if (!GOALS.includes(extra)) throw new Error('Choose one of the listed fitness goals.')
     content += `\nFocus goal: ${extra}`
@@ -159,8 +176,8 @@ export async function requestPersonas(kind, description, extra, signal, { onPers
   }
   // The browser names a tool; the Worker owns the model, the prompt and the
   // token ceiling, so none of them can be changed from here.
-  return callWorker('/', { tool: kind, messages: [{ role: 'user', content }] }, {
-    signal, stream: Boolean(onPersona || onSketch), lost: LOST,
-    read: response => readPersonas(response, kind, onPersona, onSketch),
+  return callWorker('/', { tool: kind, messages: [{ role: 'user', content }], ...(url ? { url } : {}) }, {
+    signal, stream: Boolean(watch.onPersona || watch.onSketch), lost: LOST,
+    read: response => readPersonas(response, kind, watch),
   })
 }

@@ -1,4 +1,4 @@
-import { TEXT_LIMIT, validatePersona } from './personas.js'
+import { CONTEXT_LIMIT, validatePersona } from './personas.js'
 
 export const MAX_QUESTIONS = 8
 export const QUESTION_LIMIT = 300
@@ -14,7 +14,7 @@ export const within = (value, limit) => typeof value === 'string' && value.trim(
 export function validateInterview(body) {
   if (!hasOnly(body, ['tool', 'persona', 'description', 'history', 'question'])) throw new Error('Invalid interview.')
   const { tool, description, history, question } = body
-  if (typeof tool !== 'string' || typeof description !== 'string' || description.length > TEXT_LIMIT) throw new Error('Invalid interview.')
+  if (typeof tool !== 'string' || typeof description !== 'string' || description.length > CONTEXT_LIMIT) throw new Error('Invalid interview.')
   if (!within(question, QUESTION_LIMIT)) throw new Error('Invalid question.')
   if (!Array.isArray(history) || history.length >= MAX_QUESTIONS) throw new Error('Too many questions.')
   for (const entry of history) {

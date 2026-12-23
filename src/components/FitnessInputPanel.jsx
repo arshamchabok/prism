@@ -14,8 +14,8 @@ export default function FitnessInputPanel({ value, onChange, goalType, onGoalTyp
   return (
     <section className="input-section">
       <div className="input-card">
-        <div className="fitness-goal-row" role="group" aria-label="Goal">
-          <span className="fitness-goal-label">Goal:</span>
+        <div className="fitness-goal-row" role="group" aria-label="What your members want (optional)">
+          <span className="fitness-goal-label">Members want (optional):</span>
           {GOALS.map(g => (
             <button
               key={g}

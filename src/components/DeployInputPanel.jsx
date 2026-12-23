@@ -1,25 +1,29 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cleanUrl } from '../../shared/personas.js'
 import PromptField from './PromptField.jsx'
 import GenerateButton from './GenerateButton.jsx'
 
 export default function DeployInputPanel({ value, onChange, url, onUrlChange, onGenerate }) {
-  const [showUrl, setShowUrl] = useState(false)
+  const [opened, setOpened] = useState(false)
   const [urlError, setUrlError] = useState('')
+  const field = useRef(null)
+  const open = opened || !!url
 
-  const canGenerate = value.trim().length >= 5
+  // Asked for by the button, so typing can start straight away.
+  useEffect(() => { if (opened) field.current?.focus() }, [opened])
 
-  const handleSubmit = () => {
-    if (canGenerate) {
-      try {
-        const safeUrl = cleanUrl(url)
-        setUrlError('')
-        onGenerate(value.trim(), safeUrl || null)
-      } catch (error) { setUrlError(error.message) }
-    }
+  // The page can say what the product is, so either one is enough.
+  const ready = value.trim().length >= 5 || !!url.trim()
+  const submit = () => {
+    if (!ready) return
+    try {
+      const page = cleanUrl(url)
+      setUrlError('')
+      onGenerate(value.trim(), page || null)
+    } catch (error) { setUrlError(error.message); field.current?.focus() }
   }
-
-  const urlActive = showUrl || !!url
+  const change = next => { onUrlChange(next); setUrlError('') }
+  const remove = () => { change(''); setOpened(false) }
 
   return (
     <section className="input-section">
@@ -29,62 +33,37 @@ export default function DeployInputPanel({ value, onChange, url, onUrlChange, on
           label="Software description"
           value={value}
           onChange={onChange}
-          onSubmit={handleSubmit}
+          onSubmit={submit}
           placeholder='Describe your software… e.g. "AI-powered sales intelligence platform helping enterprise SDRs identify and engage high-intent B2B accounts"'
         />
 
-        {(showUrl || !!url) && (
+        {open && <>
           <div className="url-input-row">
-            <label htmlFor="deploy-url" className="url-input-label" aria-label="URL input">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <circle cx="12" cy="12" r="10" />
-                <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-              </svg>
-            </label>
+            <label htmlFor="deploy-url" className="url-input-label">Page</label>
             <input
+              ref={field}
               id="deploy-url"
-              type="url"
+              type="text"
+              inputMode="url"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               maxLength={2048}
               aria-invalid={!!urlError}
-              aria-describedby="url-help"
+              aria-describedby={urlError ? 'url-error url-help' : 'url-help'}
               value={url}
-              onChange={e => { onUrlChange(e.target.value); setUrlError('') }}
-              onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); handleSubmit() } }}
-              placeholder="Paste your landing page or competitor URL (optional)"
-              aria-label="Landing page or competitor URL"
+              onChange={event => change(event.target.value)}
+              onKeyDown={event => { if (event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); submit() } }}
+              placeholder="yourproduct.com/pricing"
             />
-            {url && (
-              <button
-                onClick={() => { onUrlChange(''); setUrlError('') }}
-                type="button"
-                className="upload-clear"
-                title="Clear URL"
-                aria-label="Clear URL"
-              >
-                &times;
-              </button>
-            )}
+            <button onClick={remove} type="button" className="upload-clear" aria-label="Remove link">×</button>
           </div>
-        )}
-
-        {(showUrl || !!url) && <p className="input-help" id="url-help">Public URL only. Query strings and fragments are removed. Page contents are not fetched.</p>}
-        {urlError && <p role="alert" className="upload-error">{urlError}</p>}
-        <div className="input-footer" style={{ justifyContent: 'space-between' }}>
-          <button
-            className="upload-trigger-btn"
-            onClick={() => setShowUrl(v => !v)}
-            type="button"
-            aria-label="Add landing page or competitor URL"
-            aria-expanded={showUrl || !!url}
-            title="Add landing page or competitor URL"
-            style={urlActive ? { color: 'var(--beam)' } : undefined}
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <circle cx="12" cy="12" r="10" />
-              <path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-            </svg>
-          </button>
-          <GenerateButton disabled={!canGenerate} onClick={handleSubmit}>Generate Profiles</GenerateButton>
+          {urlError && <p role="alert" id="url-error" className="upload-error">{urlError}</p>}
+          <p className="input-help" id="url-help">Prism reads this one page and your three buyers react to it. Use your own page, or a competitor’s to find out how to win their customers.</p>
+        </>}
+        <div className="input-footer">
+          {!open && <button className="upload-trigger-btn" onClick={() => setOpened(true)} type="button">+ Link to a page</button>}
+          <GenerateButton disabled={!ready} onClick={submit}>Generate Profiles</GenerateButton>
         </div>
       </div>
     </section>

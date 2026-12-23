@@ -42,10 +42,12 @@ export async function* readEvents(body) {
 // The same objects are returned from the call that completed them.
 // Before that, onField(key, value, index) reports each of its own string values
 // as they close. Works for both {"personas":[...]} and a bare array.
-export function createItemScanner({ onItem = () => {}, onField = () => {} } = {}) {
+// onHead(object) reports whatever came before that array, once, as it opens.
+export function createItemScanner({ onItem = () => {}, onField = () => {}, onHead = () => {} } = {}) {
   const stack = []
   let item = null
   let index = 0
+  let head = ''
   // Depth of the open item, where in it the last string began, and the key
   // whose value comes next.
   let depth = 0
@@ -57,6 +59,7 @@ export function createItemScanner({ onItem = () => {}, onField = () => {} } = {}
     const complete = []
     for (const char of text) {
       if (item !== null) item += char
+      else if (head !== null) head += char
       if (inString) {
         if (escaped) escaped = false
         else if (char === '\\') escaped = true
@@ -74,6 +77,11 @@ export function createItemScanner({ onItem = () => {}, onField = () => {} } = {}
       else if (char === '{' || char === '[') {
         const starts = char === '{' && item === null && stack.at(-1) === '['
         stack.push(char)
+        if (char === '[' && head !== null) {
+          // Closed by hand: the array and the object around it are still open.
+          if (stack.length === 2) onHead(JSON.parse(`${head}]}`))
+          head = null
+        }
         if (starts) { item = char; depth = stack.length; key = null }
       } else if (char === '}' || char === ']') {
         stack.pop()

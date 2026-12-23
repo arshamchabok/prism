@@ -9,25 +9,25 @@ import { CHOICES, COMMON, FIELDS, LISTS } from './personas.js'
 const string = { type: 'string' }
 const list = { type: 'array', items: string, minItems: 1 }
 
-export function responseSchema(kind, hasImage = false) {
+// `source` is what came with the description: 'image', 'page' or nothing.
+export function responseSchema(kind, source) {
   const properties = { name: string, age: { type: 'integer' } }
   for (const key of [...COMMON, ...FIELDS[kind]]) {
     if (key !== 'messagingHook') properties[key] = CHOICES[key] ? { type: 'string', enum: CHOICES[key] } : string
   }
+  // The Worker knows what came with the request, so a reaction to it is either
+  // demanded or impossible. It comes before the lists: written last, it was
+  // sometimes skipped with a filler word.
+  if (source) properties[source === 'image' ? 'imageReaction' : 'urlReaction'] = string
   for (const key of LISTS[kind]) properties[key] = list
   properties.messagingHook = string
   properties.interviewQuestions = list
-  // The Worker knows whether an image came with the request, so the key is
-  // either demanded or impossible.
-  if (hasImage) properties.imageReaction = string
   const required = Object.keys(properties)
-  // A URL is only a line in the message text, so this one stays optional. The
-  // model cannot go back to a skipped optional key, hence last.
-  if (kind === 'deploy') properties.urlReaction = string
   return {
     type: 'object',
-    properties: { personas: { type: 'array', minItems: 1, items: { type: 'object', properties, required, additionalProperties: false } } },
-    required: ['personas'],
+    // First, so the profiles are written from it and it can be shown early.
+    properties: { ...(source ? { seen: string } : {}), personas: { type: 'array', minItems: 1, items: { type: 'object', properties, required, additionalProperties: false } } },
+    required: [...(source ? ['seen'] : []), 'personas'],
     additionalProperties: false,
   }
 }

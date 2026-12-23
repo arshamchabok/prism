@@ -15,6 +15,7 @@ function buildGradient(hex) {
   return `conic-gradient(${darker}, ${hex}, ${lighter}, ${hex}, ${darker})`
 }
 
+const READING = { page: 'Reading the page you linked…', image: 'Looking at your image…' }
 const STAGES = [
   [0, 'Refracting your audience…'],
   [7, 'Separating three different buyers…'],
@@ -23,7 +24,7 @@ const STAGES = [
   [40, 'Still writing. Detailed profiles take longer…'],
 ]
 
-export default function LoadingPanel({ accentColor = '#dc2626' }) {
+export default function LoadingPanel({ accentColor = '#dc2626', reading }) {
   const [elapsed, setElapsed] = useState(0)
 
   useEffect(() => {
@@ -35,7 +36,7 @@ export default function LoadingPanel({ accentColor = '#dc2626' }) {
   // The real duration is unknown, so the bar slows as it goes instead of
   // racing to the end and stalling there.
   const progress = 0.96 * (1 - Math.exp(-elapsed / 16))
-  const message = STAGES.findLast(([from]) => elapsed >= from)[1]
+  const message = reading && elapsed < STAGES[1][0] ? READING[reading] : STAGES.findLast(([from]) => elapsed >= from)[1]
   const gradient = buildGradient(accentColor)
   const sideStyle = { background: gradient }
   const shadowStyle = { background: accentColor }

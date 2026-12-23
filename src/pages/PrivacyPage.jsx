@@ -78,8 +78,10 @@ export default function PrivacyPage() {
                 would not want read.
               </p>
               <p>
-                For a URL, Prism removes the query string and fragment, rejects embedded credentials, and sends only
-                the bare address as context. The page itself is never fetched or inspected.
+                For a URL, Prism removes the query string and fragment, rejects embedded credentials, and sends
+                the bare address to the Worker. The Worker opens that one page and sends its title, description and
+                visible text to Anthropic with your description. It follows no other links and keeps no copy. The site
+                sees a request from Cloudflare, not from you. Link only to pages that are public.
               </p>
             </section>
 
@@ -87,7 +89,7 @@ export default function PrivacyPage() {
               <h2>Interviews</h2>
               <p>
                 Each time you ask a question, Prism sends the whole profile you are talking to, the business
-                description, your earlier questions and the answers to them in that conversation, and the new question.
+                description, the goal or what was read from your image or page, your earlier questions and the answers to them in that conversation, and the new question.
                 It goes through the same Cloudflare Worker to Anthropic. The uploaded image is not sent again, though
                 the profile may describe what was in it. This applies to sample and shared profiles too.
               </p>
@@ -125,7 +127,7 @@ export default function PrivacyPage() {
                 asking a sample profile a question does, as described above.
               </p>
               <p>
-                A share link carries the whole result inside the link: the tool, your description and the three
+                A share link carries the whole result inside the link: the tool, your description, what was read from your image or page, and the three
                 profiles, compressed but not encrypted. Anyone who has the link can read all of it, so treat it like the
                 content itself. Prism keeps no copy on a server, which also means a link cannot be revoked or expired.
                 The data sits after the # in the address, which your browser does not send to GitHub Pages. It can still

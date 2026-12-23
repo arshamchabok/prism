@@ -252,7 +252,7 @@ html[data-route='privacy'] .prism-container { opacity: 0.28; }
 }
 /* No rules, rectangles or bands inside the panel: the panel itself carries
    the focus ring and the caret shows which field you are in. */
-.input-card :is(textarea, input[type="url"]):focus-visible { outline: none; }
+.input-card :is(textarea, .url-input-row input):focus-visible { outline: none; }
 .input-card.drag-over { border-color: var(--beam); }
 
 /* Field labels and the image-format note stay in the accessibility tree —
@@ -380,8 +380,8 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
   gap: 0.6rem;
   padding: 0.5rem 1.5rem;
 }
-.url-input-label { display: flex; align-items: center; color: var(--text-3); flex-shrink: 0; }
-.url-input-row input[type="url"] {
+.url-input-label { font-size: 0.8rem; color: var(--text-3); flex-shrink: 0; }
+.url-input-row input {
   flex: 1;
   min-width: 0;
   background: transparent;
@@ -390,7 +390,7 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
   font-size: 0.86rem;
   line-height: 1.6;
 }
-.url-input-row input[type="url"]::placeholder { color: var(--text-3); }
+.url-input-row input::placeholder { color: var(--text-3); }
 
 .fitness-goal-row {
   display: flex;
@@ -582,6 +582,10 @@ textarea::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); borde
 }
 .results-subtitle { font-size: 0.88rem; color: var(--text-3); margin-top: 0.2rem; }
 .results-subtitle em { color: var(--text-2); font-style: italic; }
+/* What was read from a photo, page or goal, so it can be checked. */
+.results-basis { display: flex; align-items: center; gap: 0.8rem; max-width: 46rem; margin-top: 0.7rem; }
+.results-basis img { flex: none; width: 64px; height: 64px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line-strong); }
+.results-basis p { font-size: 0.86rem; line-height: 1.5; color: var(--text-2); overflow-wrap: anywhere; }
 .results-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
 .results-bar {
   display: flex;
@@ -1193,7 +1197,7 @@ footer {
   .hero-sub { font-size: clamp(1rem, 4.1vw, 1.22rem); line-height: 1.5; max-width: 32ch; }
   .stage textarea { min-height: 100px; }
   /* Below 16px, iOS zooms the whole page when a field is tapped. */
-  :is(textarea, input[type='url'], input:not([type])) { font-size: 1rem !important; }
+  :is(textarea, input[type='text'], input:not([type])) { font-size: 1rem !important; }
   .examples-row { gap: 0.4rem; }
   .examples-row-label { display: none; }
   .example-pill { font-size: 0.72rem; padding: 0.3rem 0.7rem; }

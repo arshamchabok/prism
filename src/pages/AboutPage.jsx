@@ -4,7 +4,7 @@ import DocToc from '../components/DocToc.jsx'
 import { ALL_VERTICALS } from '../data/verticals.js'
 
 const STEPS = [
-  ['Describe what you sell', 'One paragraph is enough. Fashion and Plate also read an uploaded image; Deploy takes an optional URL as context.'],
+  ['Describe what you sell', 'One paragraph is enough. Fashion and Plate also read a photo, Deploy reads a page you link to, and Fitness takes a goal.'],
   ['Prism splits the input', 'A single description goes to Claude with a prompt written for that industry, and comes back as three deliberately different people.'],
   ['Take them to a real person', 'Use the goals, objections and hooks as interview questions. Keep what survives contact with a customer.'],
 ]

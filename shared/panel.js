@@ -1,5 +1,5 @@
 import { hasOnly, PERSONA_LIMIT, QUESTION_LIMIT, within } from './interview.js'
-import { TEXT_LIMIT, validatePersona } from './personas.js'
+import { CONTEXT_LIMIT, validatePersona } from './personas.js'
 
 export const MAX_PANEL_QUESTIONS = 5
 export const PANEL_ANSWER_LIMIT = 1200
@@ -14,7 +14,7 @@ function replies(value) {
 export function validatePanel(body) {
   if (!hasOnly(body, ['tool', 'personas', 'description', 'history', 'question', 'answers'])) throw new Error('Invalid interview.')
   const { tool, description, history, question } = body
-  if (typeof tool !== 'string' || typeof description !== 'string' || description.length > TEXT_LIMIT) throw new Error('Invalid interview.')
+  if (typeof tool !== 'string' || typeof description !== 'string' || description.length > CONTEXT_LIMIT) throw new Error('Invalid interview.')
   if (!within(question, QUESTION_LIMIT)) throw new Error('Invalid question.')
   if (!Array.isArray(body.personas) || body.personas.length !== 3) throw new Error('Invalid profiles.')
   const personas = body.personas.map(value => {

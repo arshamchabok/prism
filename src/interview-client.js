@@ -1,5 +1,5 @@
 import { ANSWER_LIMIT, MAX_QUESTIONS, QUESTION_LIMIT } from '../shared/interview.js'
-import { TEXT_LIMIT } from '../shared/personas.js'
+import { CONTEXT_LIMIT } from '../shared/personas.js'
 import { isEventStream, readEvents } from '../shared/sse.js'
 import { callWorker, dailyLimitError } from './persona-client.js'
 
@@ -37,7 +37,7 @@ export async function askPersona({ kind, persona, description = '', history = []
   if (!asked || asked.length > QUESTION_LIMIT) throw new Error(`Ask a question of up to ${QUESTION_LIMIT} characters.`)
   if (history.length >= MAX_QUESTIONS) throw new Error(`That was the last of ${MAX_QUESTIONS} questions for this person.`)
   const body = {
-    tool: kind, persona, description: description.trim().slice(0, TEXT_LIMIT), question: asked,
+    tool: kind, persona, description: description.trim().slice(0, CONTEXT_LIMIT), question: asked,
     history: history.map(entry => ({ question: entry.question, answer: entry.answer })),
   }
   return callWorker('/interview', body, { signal, stream: true, lost: LOST, notYet: NOT_YET, read: response => readAnswer(response, onText) })

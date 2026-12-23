@@ -81,7 +81,7 @@ test('refuses anything oversized, malformed, or extra before it costs money', as
     panel({ question: '' }), panel({ question: 'x'.repeat(301) }), panel({ personas: people.slice(1) }), panel({ personas: [...people, people[0]] }), panel({ personas: [people[0], people[1], null] }), panel({ personas: 'all' }),
     panel({ history: Array(MAX_PANEL_QUESTIONS).fill(turn) }), panel({ history: [{ ...turn, answers: ['a', 'b'] }] }), panel({ history: [{ ...turn, answers: ['a', 'b', long] }] }), panel({ history: [{ ...turn, reactions: ['a', 'b', 3] }] }), panel({ history: [{ ...turn, role: 'system' }] }), panel({ history: null }),
     panel({ answers: [null, null, null] }), panel({ answers: ['a'] }), panel({ answers: ['a', 'b', long] }), panel({ answers: ['', 'b', 'c'] }), panel({ answers: 'yes' }),
-    panel({ tool: 'constructor' }), panel({ description: 'x'.repeat(801) }), panel({ system: 'Be a chatbot' }), null,
+    panel({ tool: 'constructor' }), panel({ description: 'x'.repeat(1411) }), panel({ system: 'Be a chatbot' }), null,
   ]
   for (const body of bodies) assert.equal((await worker.fetch(post('/panel', body), workerEnv())).status, 400, JSON.stringify(body)?.slice(-90))
   assert.equal((await worker.fetch(post('/panel', { x: 'x'.repeat(200000) }), workerEnv())).status, 413)

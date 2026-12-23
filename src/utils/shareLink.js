@@ -5,7 +5,7 @@
 // the text and what it inflates to are capped, and the profiles go through the
 // same validator as a reply from the API.
 
-import { FIELDS, TEXT_LIMIT, validatePersonas } from '../../shared/personas.js'
+import { BASIS_LIMIT, FIELDS, TEXT_LIMIT, validatePersonas } from '../../shared/personas.js'
 
 const PREFIX = '1.'
 // Roomy for three real profiles (a sample encodes to about 2,500 characters).
@@ -44,12 +44,12 @@ function fromBase64Url(text) {
   return Uint8Array.from(binary, char => char.charCodeAt(0))
 }
 
-function clean({ kind, description, personas }) {
+function clean({ kind, description, basis = '', personas }) {
   if (typeof kind !== 'string' || !Object.hasOwn(FIELDS, kind)) throw new Error('This share link is for a tool Prism does not have.')
-  if (typeof description !== 'string' || description.length > TEXT_LIMIT) throw new Error(UNREADABLE)
+  if (typeof description !== 'string' || description.length > TEXT_LIMIT || typeof basis !== 'string' || basis.length > BASIS_LIMIT) throw new Error(UNREADABLE)
   let valid
   try { valid = validatePersonas(personas, kind) } catch { throw new Error('The profiles in this share link are incomplete or invalid.') }
-  return { kind, description, personas: valid }
+  return { kind, description, ...(basis ? { basis } : {}), personas: valid }
 }
 
 export async function encodeShare(result) {

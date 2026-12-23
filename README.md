@@ -22,6 +22,7 @@ Prism is a React app for rehearsing customer research. From one short descriptio
 - **Interviews:** ask a profile up to eight questions and it answers in character.
 - **Group interview:** put one question to all three, then let them respond to each other.
 - **Reality check:** paste notes from a real interview and see which of a profile's claims they support, contradict or never touch.
+- **Inputs that change the answer:** Fashion and Plate look at a photo, Deploy opens and reads the page you link to, and Fitness writes for a goal. The results show what was read, and interviews know it too.
 - **Share links:** the whole result travels inside the URL, with no database.
 - **Take it with you:** compare view, copy as Markdown, PDF export, edit and re-run.
 
@@ -176,7 +177,7 @@ Cost is controlled by disabling thinking, capping output, and holding generation
 - Inputs, results, conversations and pasted notes stay in page memory; application code does not persist or log them. The spend ledger stores the day's and month's totals, and the day's spending per visitor under a hash salted with a random value that is replaced daily; it stores no address. Generation, interviews and reality checks go through Cloudflare to Anthropic, and both providers have their own retention policies, linked from the Privacy page. The visitor's IP address is the rate-limit key and the input to that hash.
 - Reality check notes may describe a real person. Remove names and contact details, and have permission to share them. The model is told not to repeat names outside quotes, which is not a guarantee.
 - A share link contains the description and profiles, compressed but not encrypted.
-- Uploaded images are limited to 4 MB, resized to a maximum edge of 1568 pixels and re-encoded. Visible private information remains visible. File names are not sent. Optional URLs are never fetched; queries and fragments are removed and embedded credentials rejected.
+- Photos up to 30 MB are resized on the visitor's device to a maximum edge of 1568 pixels and re-encoded, and at most 4 MB is accepted by the Worker. Visible private information remains visible. File names are not sent. For Deploy, the Worker opens the one linked page ([`shared/page.js`](shared/page.js)): public hostnames only, every redirect checked again, six seconds and 1 MB at most, before any AI cost. Queries and fragments are removed and embedded credentials rejected. Its text reaches the model as data. A page that cannot be read is an error, never a guess.
 - CORS is not authentication. This is a public, anonymous service, and a higher-traffic release may need authenticated quotas or bot verification. See [Cloudflare's rate-limit documentation](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/).
 - API errors are sanitised and responses are not cached. AI output is fictional and requires customer research to validate.
 - Fonts are hosted locally. The PDF font is Noto Sans, under the SIL Open Font License in `public/fonts/OFL.txt`. It covers Latin, Greek and Cyrillic; other writing systems are not guaranteed in the PDF.

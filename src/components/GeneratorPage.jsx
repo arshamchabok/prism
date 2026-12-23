@@ -42,21 +42,26 @@ const settings = {
   fitness: {
     title: 'Know your members before they',
     emphasis: 'commit.',
-    subtitle: 'Pick a goal. Meet the three members who show up for it.',
+    subtitle: 'Describe your gym. Meet the three members who show up for it.',
     accent: '#34d399',
     Panel: FitnessInputPanel,
   },
 }
 
+const NOUNS = { main: 'product', fashion: 'brand', deploy: 'product', plate: 'restaurant', fitness: 'gym' }
+
 export default function GeneratorPage({ kind, examples }) {
   const {
-    view, personas, description, error, retryAt, arriving, sketches, running, runId, resultId, isSample,
+    view, personas, description, error, retryAt, arriving, sketches, running, basis, runningBasis, picture, runningPicture, reading, runId, resultId, isSample,
     handleGenerate, regenerate, edit, backToResults, reset, cancel, showSample,
   } = useGeneration(kind)
   const [input, setInput] = useState('')
   const [extra, setExtra] = useState(null)
   const config = settings[kind]
   const { Panel } = config
+  // An example would replace what was typed, or sit beside a photo or link of
+  // something else. A fitness goal goes with any of them.
+  const drafting = (extra && kind !== 'fitness') || (input.trim() && !examples.some(example => example.text === input))
   const streaming = view === 'loading' && (arriving.length > 0 || sketches.length > 0)
   // Finished profiles stay mounted while hidden, so a detour through the
   // description or a failed re-run does not lose the conversations with them.
@@ -68,8 +73,8 @@ export default function GeneratorPage({ kind, examples }) {
   const newProduct = () => { reset(); setInput(''); setExtra(null) }
   const openSample = async () => {
     const { SAMPLES } = await import('../data/samples.js')
-    setInput(SAMPLES[kind].description)
-    setExtra(null)
+    // Only fills an empty box: looking around must not cost anyone their draft.
+    if (!input.trim() && !extra) setInput(SAMPLES[kind].description)
     showSample(SAMPLES[kind])
   }
 
@@ -100,8 +105,8 @@ export default function GeneratorPage({ kind, examples }) {
                   ? <button type="button" className="example-pill" onClick={backToResults}>← Back to your profiles</button>
                   : <>
                     <button type="button" className="example-pill sample-pill" onPointerEnter={() => { import('../data/samples.js').catch(() => {}) }} onClick={openSample}>See a finished example</button>
-                    <span className="examples-row-label">or try one:</span>
-                    {examples.map(example => (
+                    {!drafting && <span className="examples-row-label">or try one:</span>}
+                    {!drafting && examples.map(example => (
                       <button type="button" key={example.label} className="example-pill" onClick={() => setInput(example.text)}>{example.label}</button>
                     ))}
                   </>}
@@ -111,7 +116,7 @@ export default function GeneratorPage({ kind, examples }) {
         )}
 
         {view === 'loading' && !streaming && <>
-          <LoadingPanel accentColor={config.accent} />
+          <LoadingPanel accentColor={config.accent} reading={reading} />
           <div className="generation-actions"><button type="button" className="reset-btn" onClick={cancel}>Cancel generation</button></div>
         </>}
 
@@ -122,6 +127,8 @@ export default function GeneratorPage({ kind, examples }) {
             personas={pending ? arriving : personas}
             sketches={pending ? sketches : undefined}
             description={pending ? running : description}
+            basis={pending ? runningBasis : basis}
+            picture={pending ? runningPicture : picture}
             pending={pending}
             hidden={hidden}
             error={hidden ? '' : error}
@@ -132,7 +139,7 @@ export default function GeneratorPage({ kind, examples }) {
               : <>
                 <button type="button" className="reset-btn" onClick={edit}>Edit description</button>
                 {!isSample && <button type="button" className="reset-btn" onClick={regenerate}>Generate again</button>}
-                <button type="button" className="reset-btn" onClick={newProduct}>← New {kind === 'main' || kind === 'deploy' ? 'product' : 'brand'}</button>
+                <button type="button" className="reset-btn" onClick={newProduct}>← New {NOUNS[kind]}</button>
               </>}
           />
         ))}

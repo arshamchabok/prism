@@ -156,9 +156,13 @@ test('schema stays within what structured outputs accept and matches the validat
     for (const key of Object.keys(validatePersonas(personas(kind), kind)[0])) assert.ok(persona.required.includes(key), `${kind}.${key}`)
     for (const key of persona.required) assert.ok(PROMPTS[kind].includes(key), `${kind} prompt names ${key}`)
   }
-  assert.ok(responseSchema('plate', true).properties.personas.items.required.includes('imageReaction'))
+  assert.ok(responseSchema('plate', 'image').properties.personas.items.required.includes('imageReaction'))
   assert.equal(responseSchema('plate').properties.personas.items.properties.imageReaction, undefined)
-  assert.ok(!responseSchema('deploy').properties.personas.items.required.includes('urlReaction'))
+  assert.ok(responseSchema('deploy', 'page').properties.personas.items.required.includes('urlReaction'))
+  assert.equal(responseSchema('deploy').properties.personas.items.properties.urlReaction, undefined)
+  // What was seen is written before the profiles that depend on it.
+  assert.deepEqual(Object.keys(responseSchema('deploy', 'page').properties), ['seen', 'personas'])
+  assert.equal(responseSchema('main').properties.seen, undefined)
   t.mock.method(globalThis, 'fetch', async (url, init) => {
     assert.equal(JSON.parse(init.body).output_config.format.type, 'json_schema')
     return Response.json({ content: [{ type: 'text', text: JSON.stringify({ personas: personas('main') }) }], stop_reason: 'end_turn' })

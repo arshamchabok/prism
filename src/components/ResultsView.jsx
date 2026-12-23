@@ -12,6 +12,7 @@ import Interview from './Interview.jsx'
 import RealityCheck from './RealityCheck.jsx'
 import Sigil from './Sigil.jsx'
 import Spectrum from './Spectrum.jsx'
+import { contextOf } from '../../shared/personas.js'
 import { profilesToMarkdown } from '../utils/profileText.js'
 import { encodeShare } from '../utils/shareLink.js'
 import { truncate } from '../utils/helpers.js'
@@ -46,8 +47,10 @@ function Waiting({ sketch, tone }) {
 
 /** Three profiles and everything you can do with them. While `pending`, it
     shows the ones that have arrived and holds a place for the rest. */
-export default function ResultsView({ kind, personas, sketches = [], description, pending = false, hidden = false, note = NOTE, error, retryAt, actions, title }) {
+export default function ResultsView({ kind, personas, sketches = [], description, basis = '', picture = '', pending = false, hidden = false, note = NOTE, error, retryAt, actions, title }) {
   const { Card, title: ownTitle } = VIEWS[kind]
+  // Everything known about the business, for whatever is made from the results.
+  const context = contextOf(description, basis)
   const [openCard, setOpenCard] = useState(-1)
   const [tab, setTab] = useState('profiles')
   // A conversation keeps going, and keeps its place, while you look elsewhere.
@@ -72,11 +75,11 @@ export default function ResultsView({ kind, personas, sketches = [], description
     setExportError('')
     try {
       const { downloadPersonasPdf } = await import('../utils/downloadPdf.js')
-      await downloadPersonasPdf(personas, description, kind)
+      await downloadPersonasPdf(personas, context, kind)
     } catch { setExportError('The PDF could not be created. Please try again.') }
     finally { setExporting(false) }
   }
-  const shareLink = async () => `${window.location.href.split('#')[0]}#/s/${await encodeShare({ kind, description, personas })}`
+  const shareLink = async () => `${window.location.href.split('#')[0]}#/s/${await encodeShare({ kind, description, basis, personas })}`
 
   return (
     <section className={`results-section${pending ? ' is-pending' : ''}`} aria-busy={pending} hidden={hidden}>
@@ -84,6 +87,12 @@ export default function ResultsView({ kind, personas, sketches = [], description
         <div>
           <h1 className="results-title" ref={heading} tabIndex={-1}>{title || ownTitle}</h1>
           <p className="results-subtitle">Generated for: <em title={description}>{truncate(description, 90)}</em></p>
+          {(basis || picture) && (
+            <div className="results-basis">
+              {picture && <img src={picture} alt="The photo you sent" />}
+              {basis && <p>{basis}</p>}
+            </div>
+          )}
         </div>
         <div className="results-actions">{actions}</div>
       </div>
@@ -97,7 +106,7 @@ export default function ResultsView({ kind, personas, sketches = [], description
         )}
       </div>
       {tab === 'compare' && <CompareTable personas={personas} kind={kind} />}
-      {visited.group && <div hidden={tab !== 'group'}><GroupInterview kind={kind} personas={personas} description={description} /></div>}
+      {visited.group && <div hidden={tab !== 'group'}><GroupInterview kind={kind} personas={personas} description={context} /></div>}
       {visited.check && <div hidden={tab !== 'check'}><RealityCheck kind={kind} personas={personas} /></div>}
       {tab === 'profiles' && <>
         {openCard < 0 && <Spectrum arrived={personas.length} />}
@@ -135,7 +144,7 @@ export default function ResultsView({ kind, personas, sketches = [], description
       {!pending && ['profiles', 'compare'].includes(tab) && (
         <div className="generation-actions">
           <CopyButton className="download-pdf-btn" text={shareLink} label="Copy share link">Copy share link</CopyButton>
-          <CopyButton className="download-pdf-btn" text={() => profilesToMarkdown(personas, kind, description)} label="Copy all as text">Copy all as text</CopyButton>
+          <CopyButton className="download-pdf-btn" text={() => profilesToMarkdown(personas, kind, context)} label="Copy all as text">Copy all as text</CopyButton>
           <button type="button" className="download-pdf-btn" disabled={exporting} onClick={download}>{exporting ? 'Preparing PDF…' : '↓ Download as PDF'}</button>
         </div>
       )}
@@ -146,7 +155,7 @@ export default function ResultsView({ kind, personas, sketches = [], description
           kind={kind}
           persona={personas[guest]}
           tone={guest}
-          description={description}
+          description={context}
           talk={talks[guest] || []}
           onTalk={next => setTalks(all => ({ ...all, [guest]: next }))}
           onClose={() => setGuest(-1)}

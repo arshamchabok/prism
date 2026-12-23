@@ -51,7 +51,7 @@ test('a re-run is labelled with the description it is really using', async ({ pa
 test('phone text fields are large enough that iOS does not zoom the page', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await page.goto('./#/deploy')
-  await page.getByRole('button', { name: 'Add landing page or competitor URL' }).click()
+  await page.getByRole('button', { name: '+ Link to a page' }).click()
   for (const field of await page.getByRole('textbox').all()) expect(parseFloat(await field.evaluate(el => getComputedStyle(el).fontSize))).toBeGreaterThanOrEqual(16)
 })
 

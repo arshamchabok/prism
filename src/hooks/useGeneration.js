@@ -1,7 +1,21 @@
 import { useEffect, useRef, useState } from 'react'
+import { BASIS_LIMIT, cleanUrl } from '../../shared/personas.js'
 import { requestPersonas } from '../persona-client.js'
 
 const toTop = () => window.scrollTo({ top: 0, behavior: 'instant' })
+
+// The extra input in words, as the results show it and interviews hear it.
+function basisOf(kind, extra, seen) {
+  if (!extra) return ''
+  if (kind === 'fitness') return `Goal: ${extra}`
+  if (!seen) return ''
+  return `From ${kind === 'deploy' ? new URL(cleanUrl(extra)).hostname : 'your image'}: ${seen}`.slice(0, BASIS_LIMIT)
+}
+// Something to call a run that came without a description.
+function nameOf(kind, input, extra) {
+  if (input) return input
+  return kind === 'deploy' ? new URL(cleanUrl(extra)).hostname : 'Uploaded image'
+}
 
 export function useGeneration(kind) {
   const [view, setView] = useState('input')
@@ -15,6 +29,12 @@ export function useGeneration(kind) {
   const [sketches, setSketches] = useState([])
   // The description the current run was started with, whatever the box says now.
   const [running, setRunning] = useState('')
+  const [basis, setBasis] = useState('')
+  const [runningBasis, setRunningBasis] = useState('')
+  // What a run has to look at before it writes: 'image', 'page' or nothing.
+  const [picture, setPicture] = useState('')
+  const [runningPicture, setRunningPicture] = useState('')
+  const [reading, setReading] = useState(null)
   // Tells one set of profiles from the next, so what was said to one set is
   // never carried over to another.
   const [resultId, setResultId] = useState(0)
@@ -36,19 +56,28 @@ export function useGeneration(kind) {
     setRetryAt(0)
     setArriving([])
     setSketches([])
-    setRunning(input || 'Uploaded image')
+    const name = nameOf(kind, input, extra)
+    let found = basisOf(kind, extra)
+    setRunning(name)
+    setRunningBasis(found)
+    const shown = extra?.base64 ? `data:${extra.mediaType};base64,${extra.base64}` : ''
+    setRunningPicture(shown)
+    setReading(!extra || kind === 'fitness' ? null : kind === 'deploy' ? 'page' : 'image')
     const id = ++ids.current
     setRunId(id)
     setView('loading')
     toTop()
     try {
       const result = await requestPersonas(kind, input, extra, controller.signal, {
+        onSeen: seen => { if (active.current === controller) setRunningBasis(found = basisOf(kind, extra, seen)) },
         onPersona: persona => { if (active.current === controller) setArriving(list => [...list, persona]) },
         onSketch: (index, sketch) => { if (active.current === controller) setSketches(list => { const next = [...list]; next[index] = sketch; return next }) },
       })
       if (active.current !== controller) return
       last.current = { input, extra }
-      setDescription(input || 'Uploaded image')
+      setDescription(name)
+      setBasis(found)
+      setPicture(shown)
       setPersonas(result)
       setResultId(id)
       setIsSample(false)
@@ -77,6 +106,8 @@ export function useGeneration(kind) {
     last.current = null
     setPersonas([])
     setDescription('')
+    setBasis('')
+    setPicture('')
     show('input')
   }
   // A prepared result, for looking around without spending a generation.
@@ -85,11 +116,13 @@ export function useGeneration(kind) {
     setPersonas(sample.personas)
     setResultId(++ids.current)
     setDescription(sample.description)
+    setBasis('')
+    setPicture('')
     setIsSample(true)
     show('results')
   }
   return {
-    arriving, sketches, running, runId, resultId, isSample, showSample, view, personas, description, error, retryAt, cancel, reset,
+    arriving, sketches, running, basis, runningBasis, picture, runningPicture, reading, runId, resultId, isSample, showSample, view, personas, description, error, retryAt, cancel, reset,
     handleGenerate: (input, extra) => start(input, extra, 'input'),
     regenerate: () => { if (last.current) start(last.current.input, last.current.extra, 'results') },
     edit: () => show('input'),
